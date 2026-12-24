@@ -1,5 +1,5 @@
 import { MOOD_MAP } from '../data/seed';
-import type { AniListMedia, CardFormat, MoodStampId, ShowEntry } from '../types';
+import type { AniListMedia, CardFormat, MoodStampId, ShowEntry, WatchStatus } from '../types';
 import { deriveStatus } from './archive';
 
 export const ANILIST_ENDPOINT = 'https://graphql.anilist.co';
@@ -448,4 +448,429 @@ export async function hydrateSeedAnimeFromAniList(
       })
     );
   }
+}
+
+export type AniListListStatus =
+  | 'CURRENT'
+  | 'COMPLETED'
+  | 'PLANNING'
+  | 'PAUSED'
+  | 'DROPPED'
+  | 'REPEATING';
+
+export interface AniListCollectionEntry {
+  id: number;
+  status: AniListListStatus | string | null;
+  progress: number | null;
+  score: number | null;
+  updatedAt?: number | null;
+  media: AniListMedia;
+}
+
+export interface AniListCollectionResponse {
+  MediaListCollection: {
+    user?: {
+      id: number;
+      name: string;
+    } | null;
+    lists: {
+      name: string;
+      status: string | null;
+      isCustomList?: boolean | null;
+      entries: AniListCollectionEntry[];
+    }[];
+  } | null;
+}
+
+const USER_LIST_COLLECTION_QUERY = `
+  query ($userName: String) {
+    MediaListCollection(userName: $userName, type: ANIME) {
+      user {
+        id
+        name
+      }
+      lists {
+        name
+        status
+        isCustomList
+        entries {
+          id
+          status
+          progress
+          score(format: POINT_10_DECIMAL)
+          updatedAt
+          media {
+            ${MEDIA_FIELDS}
+          }
+        }
+      }
+    }
+  }
+`;
+
+export function mapAniListStatusToWatchStatus(status?: string | null): WatchStatus | null {
+  switch (status) {
+    case 'CURRENT':
+    case 'REPEATING':
+      return 'watching';
+    case 'COMPLETED':
+      return 'completed';
+    case 'PLANNING':
+    case 'PAUSED':
+      return 'planned';
+    case 'DROPPED':
+      return null;
+    default:
+      return null;
+  }
+}
+
+export function deriveMoodFromGenres(genres?: string[] | null): MoodStampId {
+  const normalized = (genres ?? []).map((g) => g.toLowerCase());
+  if (
+    normalized.some((g) =>
+      ['psychological', 'mystery', 'thriller', 'horror'].includes(g)
+    )
+  ) {
+    return 'mind-bender';
+  }
+  if (
+    normalized.some((g) =>
+      ['action', 'mecha', 'sports', 'sci-fi'].includes(g)
+    )
+  ) {
+    return 'neon-adrenaline';
+  }
+  if (normalized.some((g) => g === 'romance')) {
+    return 'slow-burn-yearning';
+  }
+  if (
+    normalized.some((g) =>
+      ['slice of life', 'comedy', 'music'].includes(g)
+    )
+  ) {
+    return 'cozy-solitude';
+  }
+  return 'melancholic-rain';
+}
+
+export type AniListCollectionFetchResult =
+  | {
+      ok: true;
+      userName: string;
+      entries: AniListCollectionEntry[];
+    }
+  | {
+      ok: false;
+      errorKind: 'invalid' | 'not_found' | 'private' | 'rate_limit' | 'network';
+      message: string;
+    };
+
+export async function fetchAniListUserCollection(
+  rawUserName: string,
+  signal?: AbortSignal
+): Promise<AniListCollectionFetchResult> {
+  const cleanName = rawUserName.trim().replace(/^@/, '');
+  if (!cleanName) {
+    return {
+      ok: false,
+      errorKind: 'invalid',
+      message: 'Enter an AniList username to import.',
+    };
+  }
+
+  const controller = new AbortController();
+  const timer = globalThis.setTimeout(() => controller.abort(), 10000);
+  const forwardAbort = () => controller.abort();
+  if (signal) {
+    if (signal.aborted) {
+      globalThis.clearTimeout(timer);
+      return {
+        ok: false,
+        errorKind: 'network',
+        message: 'Import cancelled.',
+      };
+    }
+    signal.addEventListener('abort', forwardAbort, { once: true });
+  }
+
+  try {
+    const res = await fetch(ANILIST_ENDPOINT, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Accept: 'application/json',
+      },
+      body: JSON.stringify({
+        query: USER_LIST_COLLECTION_QUERY,
+        variables: { userName: cleanName },
+      }),
+      signal: controller.signal,
+    });
+
+    const json = (await res.json().catch(() => null)) as {
+      data?: AniListCollectionResponse;
+      errors?: { message?: string; status?: number }[];
+    } | null;
+
+    const firstErrorMsg = json?.errors?.[0]?.message || '';
+    const firstErrorStatus = json?.errors?.[0]?.status;
+
+    if (res.status === 429 || firstErrorStatus === 429) {
+      return {
+        ok: false,
+        errorKind: 'rate_limit',
+        message: 'AniList rate limit reached. Wait a few seconds and try again.',
+      };
+    }
+
+    if (
+      res.status === 404 ||
+      firstErrorStatus === 404 ||
+      /user not found|not found/i.test(firstErrorMsg)
+    ) {
+      return {
+        ok: false,
+        errorKind: 'not_found',
+        message: `User "${cleanName}" was not found on AniList.`,
+      };
+    }
+
+    if (
+      res.status === 403 ||
+      firstErrorStatus === 403 ||
+      /private/i.test(firstErrorMsg)
+    ) {
+      return {
+        ok: false,
+        errorKind: 'private',
+        message: `"${cleanName}" has a private AniList profile.`,
+      };
+    }
+
+    if (!res.ok || (json?.errors && json.errors.length > 0)) {
+      return {
+        ok: false,
+        errorKind: 'network',
+        message: firstErrorMsg || `AniList returned an error (${res.status}).`,
+      };
+    }
+
+    const collection = json?.data?.MediaListCollection;
+    if (!collection) {
+      return {
+        ok: false,
+        errorKind: 'not_found',
+        message: `Could not load a public anime list for "${cleanName}".`,
+      };
+    }
+
+    // Flatten non-custom lists first (falling back to all lists) and deduplicate by media.id
+    const primaryLists = collection.lists.filter((l) => !l.isCustomList);
+    const sourceLists = primaryLists.length > 0 ? primaryLists : collection.lists;
+    const entriesByMediaId = new Map<number, AniListCollectionEntry>();
+
+    for (const list of sourceLists) {
+      for (const entry of list.entries ?? []) {
+        if (!entry?.media?.id) continue;
+        const normalizedEntry: AniListCollectionEntry = {
+          ...entry,
+          status: entry.status || list.status || null,
+        };
+        const existing = entriesByMediaId.get(entry.media.id);
+        if (!existing) {
+          entriesByMediaId.set(entry.media.id, normalizedEntry);
+        } else {
+          const nextProgress = normalizedEntry.progress ?? 0;
+          const prevProgress = existing.progress ?? 0;
+          if (nextProgress > prevProgress) {
+            entriesByMediaId.set(entry.media.id, normalizedEntry);
+          }
+        }
+      }
+    }
+
+    const entries = Array.from(entriesByMediaId.values());
+    if (entries.length === 0) {
+      return {
+        ok: false,
+        errorKind: 'private',
+        message: `"${cleanName}" has no visible anime entries to import.`,
+      };
+    }
+
+    return {
+      ok: true,
+      userName: collection.user?.name || cleanName,
+      entries,
+    };
+  } catch (err) {
+    if (err instanceof DOMException && err.name === 'AbortError') {
+      return {
+        ok: false,
+        errorKind: 'network',
+        message: 'AniList request timed out. Please try again.',
+      };
+    }
+    return {
+      ok: false,
+      errorKind: 'network',
+      message: 'Could not reach AniList. Check your connection and try again.',
+    };
+  } finally {
+    globalThis.clearTimeout(timer);
+    if (signal) {
+      signal.removeEventListener('abort', forwardAbort);
+    }
+  }
+}
+
+export interface AniListImportMergeResult {
+  shows: ShowEntry[];
+  added: number;
+  updated: number;
+  skipped: number;
+  sampleTitles: string[];
+}
+
+export function mergeAniListCollectionIntoShows(
+  existingShows: ShowEntry[],
+  entries: AniListCollectionEntry[],
+  todayIso = new Date().toISOString().slice(0, 10)
+): AniListImportMergeResult {
+  const nextShows = [...existingShows];
+  let added = 0;
+  let updated = 0;
+  let skipped = 0;
+  const sampleTitles: string[] = [];
+
+  // Deduplicate incoming entries by media.id
+  const uniqueMap = new Map<number, AniListCollectionEntry>();
+  for (const entry of entries) {
+    if (!entry?.media?.id) {
+      skipped += 1;
+      continue;
+    }
+    const existingEntry = uniqueMap.get(entry.media.id);
+    if (!existingEntry || (entry.progress ?? 0) >= (existingEntry.progress ?? 0)) {
+      uniqueMap.set(entry.media.id, entry);
+    }
+  }
+
+  for (const entry of uniqueMap.values()) {
+    const mappedStatus = mapAniListStatusToWatchStatus(entry.status);
+    if (!mappedStatus) {
+      skipped += 1;
+      continue;
+    }
+
+    const media = entry.media;
+    const rawTitleCandidates = [
+      media.title.english,
+      media.title.romaji,
+      media.title.native,
+    ]
+      .filter((t): t is string => Boolean(t && t.trim()))
+      .map((t) => t.trim().toLowerCase());
+
+    // Match only Anime entries so TMDB K-Drama/C-Drama entries are never overwritten
+    const matchIdx = nextShows.findIndex((show) => {
+      if (show.kind !== 'Anime') return false;
+      if (show.anilistId && show.anilistId === media.id) return true;
+      const showTitleLower = show.title.trim().toLowerCase();
+      return rawTitleCandidates.includes(showTitleLower);
+    });
+
+    const userScore =
+      typeof entry.score === 'number' && entry.score > 0
+        ? Number(Math.min(10, Math.max(0.5, entry.score)).toFixed(1))
+        : null;
+
+    const progressRaw =
+      typeof entry.progress === 'number' && entry.progress >= 0
+        ? Math.floor(entry.progress)
+        : 0;
+
+    if (matchIdx !== -1) {
+      const existing = nextShows[matchIdx];
+      const realTotal =
+        typeof media.episodes === 'number' && media.episodes > 0
+          ? media.episodes
+          : Math.max(existing.totalEpisodes, progressRaw, 1);
+
+      const nextWatched =
+        mappedStatus === 'completed'
+          ? realTotal
+          : Math.min(realTotal, Math.max(0, progressRaw));
+
+      const coverUrl =
+        media.coverImage?.extraLarge || media.coverImage?.large || existing.imageUrl;
+      const bannerUrl =
+        media.bannerImage || media.coverImage?.extraLarge || media.coverImage?.large || existing.bannerUrl;
+      const accentColor = getSafeHexColor(media.coverImage?.color) || existing.accentColor;
+      const cleanSynopsis = cleanAniListDescription(media.description);
+
+      nextShows[matchIdx] = {
+        ...existing,
+        anilistId: media.id,
+        originalTitle: media.title.native || existing.originalTitle,
+        imageUrl: coverUrl,
+        fallbackImageUrl: existing.fallbackImageUrl || existing.imageUrl,
+        bannerUrl,
+        accentColor,
+        totalEpisodes: realTotal,
+        episodesWatched: nextWatched,
+        status: mappedStatus,
+        year: media.seasonYear || existing.year,
+        rating: userScore ?? existing.rating,
+        studio: media.studios?.nodes?.[0]?.name || existing.studio,
+        genres: media.genres && media.genres.length > 0 ? media.genres.slice(0, 4) : existing.genres,
+        synopsis: cleanSynopsis || existing.synopsis,
+        lastUpdated: todayIso,
+      };
+      updated += 1;
+      if (sampleTitles.length < 5) {
+        sampleTitles.push(existing.title);
+      }
+    } else {
+      const mood = deriveMoodFromGenres(media.genres);
+      const base = mapAniListToNewShow(media, mood, nextShows.length + 1, 'poster');
+      const realTotal =
+        typeof media.episodes === 'number' && media.episodes > 0
+          ? media.episodes
+          : Math.max(base.totalEpisodes, progressRaw, 1);
+
+      const nextWatched =
+        mappedStatus === 'completed'
+          ? realTotal
+          : Math.min(realTotal, Math.max(0, progressRaw));
+
+      const newEntry: ShowEntry = {
+        ...base,
+        episodesWatched: nextWatched,
+        totalEpisodes: realTotal,
+        status: mappedStatus,
+        rating: userScore ?? base.rating,
+        lastUpdated: todayIso,
+        reflection:
+          entry.status === 'PAUSED'
+            ? `Paused entry imported from AniList. ${base.reflection}`.trim()
+            : base.reflection,
+      };
+
+      nextShows.push(newEntry);
+      added += 1;
+      if (sampleTitles.length < 5) {
+        sampleTitles.push(newEntry.title);
+      }
+    }
+  }
+
+  return {
+    shows: nextShows.map((s, idx) => ({ ...s, index: idx + 1 })),
+    added,
+    updated,
+    skipped,
+    sampleTitles,
+  };
 }

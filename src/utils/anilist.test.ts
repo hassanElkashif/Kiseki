@@ -4,10 +4,14 @@ import { INITIAL_SHOWS } from '../data/seed';
 import type { AniListMedia } from '../types';
 import {
   cleanAniListDescription,
+  deriveMoodFromGenres,
   getPreferredAniListTitle,
   getSafeHexColor,
+  mapAniListStatusToWatchStatus,
   mapAniListToNewShow,
   mapAniListToShowUpdate,
+  mergeAniListCollectionIntoShows,
+  type AniListCollectionEntry,
 } from './anilist';
 
 const SAMPLE_MEDIA: AniListMedia = {
@@ -75,4 +79,103 @@ test('mapAniListToNewShow builds a valid pinned show entry from live AniList res
   assert.equal(created.bannerUrl, SAMPLE_MEDIA.bannerImage);
   assert.equal(created.accentColor, '#93c5fd');
   assert.equal(created.isPinnedByUser, true);
+});
+
+test('mapAniListStatusToWatchStatus maps statuses safely and skips DROPPED', () => {
+  assert.equal(mapAniListStatusToWatchStatus('CURRENT'), 'watching');
+  assert.equal(mapAniListStatusToWatchStatus('REPEATING'), 'watching');
+  assert.equal(mapAniListStatusToWatchStatus('COMPLETED'), 'completed');
+  assert.equal(mapAniListStatusToWatchStatus('PLANNING'), 'planned');
+  assert.equal(mapAniListStatusToWatchStatus('PAUSED'), 'planned');
+  assert.equal(mapAniListStatusToWatchStatus('DROPPED'), null);
+});
+
+test('deriveMoodFromGenres picks sensible Kiseki Mood Stamps from AniList genres', () => {
+  assert.equal(deriveMoodFromGenres(['Mystery', 'Thriller']), 'mind-bender');
+  assert.equal(deriveMoodFromGenres(['Action', 'Sci-Fi']), 'neon-adrenaline');
+  assert.equal(deriveMoodFromGenres(['Romance', 'Drama']), 'slow-burn-yearning');
+  assert.equal(deriveMoodFromGenres(['Slice of Life', 'Comedy']), 'cozy-solitude');
+  assert.equal(deriveMoodFromGenres(['Adventure', 'Fantasy']), 'melancholic-rain');
+});
+
+test('mergeAniListCollectionIntoShows deduplicates, updates progress, preserves custom notes & dramas, and skips dropped', () => {
+  const entries: AniListCollectionEntry[] = [
+    {
+      id: 101,
+      status: 'CURRENT',
+      progress: 50,
+      score: 9.4,
+      media: {
+        ...SAMPLE_MEDIA,
+        id: 19,
+        title: { romaji: 'MONSTER', english: 'Monster', native: 'モンスター' },
+        episodes: 74,
+        genres: ['Drama', 'Mystery', 'Psychological', 'Thriller'],
+      },
+    },
+    {
+      id: 102,
+      status: 'COMPLETED',
+      progress: 26,
+      score: 9.5,
+      media: {
+        ...SAMPLE_MEDIA,
+        id: 1,
+        title: { romaji: 'Cowboy Bebop', english: 'Cowboy Bebop', native: 'カウボーイビバップ' },
+        episodes: 26,
+        genres: ['Action', 'Adventure', 'Drama', 'Sci-Fi'],
+      },
+    },
+    {
+      id: 103,
+      status: 'DROPPED',
+      progress: 2,
+      score: 4,
+      media: {
+        ...SAMPLE_MEDIA,
+        id: 999999,
+        title: { romaji: 'Dropped Show', english: 'Dropped Show', native: 'ドロップ' },
+        episodes: 12,
+      },
+    },
+    {
+      id: 104,
+      status: 'PAUSED',
+      progress: 4,
+      score: 0,
+      media: {
+        ...SAMPLE_MEDIA,
+        id: 457,
+        title: { romaji: 'Mushishi', english: 'Mushishi', native: '蟲師' },
+        episodes: 26,
+        genres: ['Slice of Life', 'Supernatural'],
+      },
+    },
+  ];
+
+  const existingMonster = INITIAL_SHOWS.find((s) => s.id === 'monster')!;
+  const result = mergeAniListCollectionIntoShows(INITIAL_SHOWS, entries, '2026-12-24');
+
+  assert.equal(result.added, 2);
+  assert.equal(result.updated, 1);
+  assert.equal(result.skipped, 1);
+
+  const updatedMonster = result.shows.find((s) => s.id === 'monster')!;
+  assert.equal(updatedMonster.episodesWatched, 50);
+  assert.equal(updatedMonster.rating, 9.4);
+  assert.equal(updatedMonster.quote, existingMonster.quote); // custom quote preserved
+  assert.equal(updatedMonster.mood, existingMonster.mood); // custom mood preserved
+
+  const bebop = result.shows.find((s) => s.anilistId === 1)!;
+  assert.equal(bebop.status, 'completed');
+  assert.equal(bebop.episodesWatched, 26);
+  assert.equal(bebop.mood, 'neon-adrenaline');
+
+  const mushishi = result.shows.find((s) => s.anilistId === 457)!;
+  assert.equal(mushishi.status, 'planned');
+  assert.equal(mushishi.mood, 'cozy-solitude');
+
+  // K-Drama / C-Drama entries stay intact
+  assert.ok(result.shows.some((s) => s.id === 'the-rational-life' && s.kind === 'C-Drama'));
+  assert.ok(result.shows.some((s) => s.id === 'encounter' && s.kind === 'K-Drama'));
 });

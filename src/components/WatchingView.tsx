@@ -1,6 +1,6 @@
 import { useMemo, useState } from 'react';
 import { motion } from 'framer-motion';
-import { ArrowUpRight, Minus, Plus, Upload } from 'lucide-react';
+import { ArrowUpRight, Database, Minus, Plus, Upload } from 'lucide-react';
 import { MOOD_MAP } from '../data/seed';
 import type { ShowEntry, WatchStatus } from '../types';
 import { formatEpisodeReadout, formatIndex, getProgressPercent } from '../utils/archive';
@@ -11,6 +11,7 @@ interface WatchingViewProps {
   onStepEpisode: (showId: string, delta: number) => void;
   onSelectShow: (showId: string) => void;
   onOpenCsvImport: () => void;
+  onOpenDataBackup: () => void;
   recentPulseId: string | null;
 }
 
@@ -28,6 +29,7 @@ export function WatchingView({
   onStepEpisode,
   onSelectShow,
   onOpenCsvImport,
+  onOpenDataBackup,
   recentPulseId,
 }: WatchingViewProps) {
   const [statusFilter, setStatusFilter] = useState<WatchStatus | 'all'>('all');
@@ -80,14 +82,25 @@ export function WatchingView({
           </h1>
         </div>
 
-        <button
-          type="button"
-          onClick={onOpenCsvImport}
-          className="inline-flex items-center justify-center gap-2 rounded-full bg-[#101014] hover:bg-[#17171D] border border-white/[0.1] px-4 py-2 text-[12px] font-medium text-[#E4E4E7] transition-colors whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[#A78BFA]/70"
-        >
-          <Upload className="h-3.5 w-3.5 text-[#A78BFA]/85" strokeWidth={1.5} />
-          Import CSV (MDL / MAL)
-        </button>
+        <div className="flex flex-wrap items-center gap-2 shrink-0">
+          <button
+            type="button"
+            onClick={onOpenDataBackup}
+            className="inline-flex items-center justify-center gap-2 rounded-full bg-[#101014] hover:bg-[#17171D] border border-white/[0.1] px-4 py-2 text-[12px] font-medium text-[#E4E4E7] transition-colors whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[#A78BFA]/70"
+          >
+            <Database className="h-3.5 w-3.5 text-[#A78BFA]/85" strokeWidth={1.5} />
+            Data / Backup
+          </button>
+
+          <button
+            type="button"
+            onClick={onOpenCsvImport}
+            className="inline-flex items-center justify-center gap-2 rounded-full bg-[#101014] hover:bg-[#17171D] border border-white/[0.1] px-4 py-2 text-[12px] font-medium text-[#E4E4E7] transition-colors whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[#A78BFA]/70"
+          >
+            <Upload className="h-3.5 w-3.5 text-[#A78BFA]/85" strokeWidth={1.5} />
+            Import CSV (MDL / MAL)
+          </button>
+        </div>
       </div>
 
       {/* Cinematic Spotlight Banner + Compact Secondary Poster Tiles */}

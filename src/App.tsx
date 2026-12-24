@@ -9,11 +9,17 @@ import type {
   ViewMode,
 } from './types';
 import { stepEpisode } from './utils/archive';
-import { hydrateSeedAnimeFromAniList, mapAniListToShowUpdate } from './utils/anilist';
+import {
+  hydrateSeedAnimeFromAniList,
+  mapAniListToShowUpdate,
+  mergeAniListCollectionIntoShows,
+  type AniListCollectionEntry,
+} from './utils/anilist';
 import { hydrateSeedDramasFromTMDB, mapTmdbToShowUpdate } from './utils/tmdb';
 import { loadArchiveState, saveArchiveState } from './utils/storage';
 import { BoardView } from './components/BoardView';
 import { CsvImportModal } from './components/CsvImportModal';
+import { DataBackupModal } from './components/DataBackupModal';
 import { GachaModal } from './components/GachaModal';
 import { PinModal } from './components/PinModal';
 import { SearchModal } from './components/SearchModal';
@@ -31,6 +37,7 @@ export default function App() {
   const [selectedShowId, setSelectedShowId] = useState<string | null>(null);
   const [isPinOpen, setIsPinOpen] = useState(false);
   const [isCsvOpen, setIsCsvOpen] = useState(false);
+  const [isBackupOpen, setIsBackupOpen] = useState(false);
   const [isGachaOpen, setIsGachaOpen] = useState(false);
   const [isSearchOpen, setIsSearchOpen] = useState(false);
 
@@ -235,6 +242,39 @@ export default function App() {
     [flashToast]
   );
 
+  const handleApplyBackupState = useCallback(
+    (nextState: AppState, message: string) => {
+      setState(nextState);
+      saveArchiveState(nextState);
+      setSelectedShowId(null);
+      flashToast(message);
+    },
+    [flashToast]
+  );
+
+  const handleImportAniListEntries = useCallback(
+    (entries: AniListCollectionEntry[], userName: string) => {
+      const todayIso = new Date().toISOString().slice(0, 10);
+      const result = mergeAniListCollectionIntoShows(state.shows, entries, todayIso);
+      const nextState: AppState = {
+        ...state,
+        shows: result.shows,
+      };
+      setState(nextState);
+      saveArchiveState(nextState);
+      flashToast(
+        `AniList (@${userName}) · +${result.added} new, ${result.updated} updated`
+      );
+      return {
+        added: result.added,
+        updated: result.updated,
+        skipped: result.skipped,
+        sampleTitles: result.sampleTitles,
+      };
+    },
+    [flashToast, state]
+  );
+
   const handleDeleteShow = useCallback(
     (showId: string) => {
       setState((prev) => {
@@ -357,6 +397,7 @@ export default function App() {
                   onStepEpisode={handleStepEpisode}
                   onSelectShow={setSelectedShowId}
                   onOpenCsvImport={() => setIsCsvOpen(true)}
+                  onOpenDataBackup={() => setIsBackupOpen(true)}
                   recentPulseId={recentPulseId}
                 />
               </motion.div>
@@ -451,6 +492,17 @@ export default function App() {
               key="csv-modal"
               onClose={() => setIsCsvOpen(false)}
               onImportRows={handleImportCsvRows}
+            />
+          )}
+
+          {isBackupOpen && (
+            <DataBackupModal
+              key="data-backup-modal"
+              currentState={state}
+              onClose={() => setIsBackupOpen(false)}
+              onApplyBackupState={handleApplyBackupState}
+              onImportAniListEntries={handleImportAniListEntries}
+              onFlashError={flashToast}
             />
           )}
 
