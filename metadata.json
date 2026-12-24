@@ -1,0 +1,6 @@
+{
+  "name": "Kiseki — Visual Cinema Archive",
+  "description": "An editorial dark-mode visual mood-board and anime/drama tracking archive.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

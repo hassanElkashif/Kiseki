@@ -1,0 +1,190 @@
+@import "tailwindcss";
+@custom-variant dark (&:where(.dark, .dark *));
+
+@theme {
+  --font-serif: "Instrument Serif", Georgia, serif;
+  --font-sans: "Plus Jakarta Sans", system-ui, -apple-system, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, monospace;
+  --color-void: #08080A;
+  --color-card: #101014;
+  --color-hover: #17171D;
+  --color-hairline: rgba(255, 255, 255, 0.08);
+  --color-ink: #F4F4F5;
+  --color-muted: #71717A;
+  --color-accent: #A78BFA;
+}
+
+@layer base {
+  html,
+  body {
+    background-color: #08080A;
+    color: #F4F4F5;
+    font-family: var(--font-sans);
+    min-height: 100%;
+    overflow-x: hidden;
+  }
+
+  button,
+  a,
+  input,
+  textarea,
+  select {
+    font-family: inherit;
+  }
+
+  /* Custom restrained dark scrollbar */
+  ::-webkit-scrollbar {
+    width: 6px;
+    height: 6px;
+  }
+  ::-webkit-scrollbar-track {
+    background: #08080A;
+  }
+  ::-webkit-scrollbar-thumb {
+    background: rgba(255, 255, 255, 0.12);
+    border-radius: 999px;
+  }
+  ::-webkit-scrollbar-thumb:hover {
+    background: rgba(167, 139, 250, 0.35);
+  }
+}
+
+/* Subtle 2% analog film grain overlay over canvas */
+.kiseki-grain {
+  position: fixed;
+  inset: 0;
+  z-index: 40;
+  pointer-events: none;
+  opacity: 0.025;
+  background-image: url("data:image/svg+xml,%3Csvg viewBox='0 0 240 240' xmlns='http://www.w3.org/2000/svg'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.88' numOctaves='3' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)' opacity='1'/%3E%3C/svg%3E");
+}
+
+/* Frosted glass strictly reserved for floating overlays over artwork */
+.kiseki-glass {
+  background-color: rgba(14, 14, 18, 0.68);
+  backdrop-filter: blur(16px);
+  -webkit-backdrop-filter: blur(16px);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.1);
+}
+
+/* Matte bento surface — keeps poster art dominant */
+.kiseki-bento {
+  background-color: #101014;
+  border: 1px solid rgba(255, 255, 255, 0.08);
+}
+
+.kiseki-bento-hover:hover {
+  background-color: #14141A;
+  border-color: rgba(255, 255, 255, 0.14);
+}
+
+.kiseki-serif {
+  font-family: var(--font-serif);
+}
+
+.kiseki-mono {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+}
+
+/* Tactile completion glow pulse when a show hits 100% */
+@keyframes kiseki-complete-pulse {
+  0% {
+    box-shadow: 0 0 0 0 rgba(167, 139, 250, 0.35);
+    border-color: rgba(167, 139, 250, 0.55);
+  }
+  65% {
+    box-shadow: 0 0 36px 2px rgba(167, 139, 250, 0.14);
+    border-color: rgba(167, 139, 250, 0.32);
+  }
+  100% {
+    box-shadow: 0 0 0 0 rgba(167, 139, 250, 0);
+    border-color: rgba(255, 255, 255, 0.08);
+  }
+}
+
+.kiseki-complete-pulse {
+  animation: kiseki-complete-pulse 1.15s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+/* Subtle organic breathing & drift for layered Soul Aura ambient glow */
+@keyframes kiseki-aura-drift-a {
+  0%,
+  100% {
+    transform: translate3d(0px, 0px, 0) scale(1);
+    opacity: 0.72;
+  }
+  50% {
+    transform: translate3d(-10px, 8px, 0) scale(1.08);
+    opacity: 0.9;
+  }
+}
+
+@keyframes kiseki-aura-drift-b {
+  0%,
+  100% {
+    transform: translate3d(0px, 0px, 0) scale(1.02);
+    opacity: 0.58;
+  }
+  50% {
+    transform: translate3d(12px, -9px, 0) scale(0.95);
+    opacity: 0.78;
+  }
+}
+
+@keyframes kiseki-aura-drift-c {
+  0%,
+  100% {
+    transform: translate3d(0px, 0px, 0) scale(0.96);
+    opacity: 0.52;
+  }
+  50% {
+    transform: translate3d(-8px, -11px, 0) scale(1.1);
+    opacity: 0.72;
+  }
+}
+
+.kiseki-aura-a {
+  animation: kiseki-aura-drift-a 9.5s cubic-bezier(0.22, 1, 0.36, 1) infinite;
+}
+
+.kiseki-aura-b {
+  animation: kiseki-aura-drift-b 11.5s cubic-bezier(0.22, 1, 0.36, 1) infinite;
+}
+
+.kiseki-aura-c {
+  animation: kiseki-aura-drift-c 13s cubic-bezier(0.22, 1, 0.36, 1) infinite;
+}
+
+.kiseki-orb-breathe {
+  animation: kiseki-aura-drift-a 8.5s cubic-bezier(0.22, 1, 0.36, 1) infinite;
+}
+
+/* Preserve 3D flip for Gacha card reveal */
+.kiseki-perspective {
+  perspective: 1200px;
+}
+
+.kiseki-preserve-3d {
+  transform-style: preserve-3d;
+}
+
+.kiseki-backface-hidden {
+  backface-visibility: hidden;
+  -webkit-backface-visibility: hidden;
+}
+
+.kiseki-rotate-y-180 {
+  transform: rotateY(180deg);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .kiseki-orb-breathe,
+  .kiseki-aura-a,
+  .kiseki-aura-b,
+  .kiseki-aura-c,
+  .kiseki-complete-pulse {
+    animation: none !important;
+  }
+}
