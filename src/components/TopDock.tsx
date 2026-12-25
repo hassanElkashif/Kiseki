@@ -2,6 +2,11 @@ import { motion } from 'framer-motion';
 import { Dices, Download, Plus, Search, Settings } from 'lucide-react';
 import type { ShowEntry, ViewMode } from '../types';
 import type { UnreadAlertItem } from '../utils/alerts';
+import {
+  formatActivityTooltip,
+  formatCompactActivityLabel,
+  type SyncActivity,
+} from '../utils/backup';
 import { NotificationBell } from './NotificationBell';
 
 interface TopDockProps {
@@ -13,6 +18,8 @@ interface TopDockProps {
   onExportBackup: () => void;
   onOpenSettings: () => void;
   aniListUserName?: string | null;
+  lastActivity: SyncActivity | null;
+  nowMs: number;
   alerts: UnreadAlertItem[];
   onStepEpisode: (showId: string, delta: number) => void;
   onWatchNow: (show: ShowEntry) => void;
@@ -37,6 +44,8 @@ export function TopDock({
   onExportBackup,
   onOpenSettings,
   aniListUserName,
+  lastActivity,
+  nowMs,
   alerts,
   onStepEpisode,
   onWatchNow,
@@ -44,6 +53,12 @@ export function TopDock({
   onDismissAlert,
   onMarkAllAlertsRead,
 }: TopDockProps) {
+  const activityLabel = formatCompactActivityLabel(lastActivity, nowMs);
+  const activityTooltip = formatActivityTooltip(lastActivity, nowMs);
+  const exportTitle = lastActivity
+    ? `Export JSON Backup · ${activityTooltip}`
+    : 'Export JSON Backup';
+
   return (
     <>
       <div
@@ -156,11 +171,26 @@ export function TopDock({
             onOpenRadar={() => onChangeView('radar')}
           />
 
+          <span
+            data-testid="header-sync-status"
+            title={activityTooltip}
+            aria-label={activityTooltip}
+            className="hidden lg:inline-flex items-center gap-1.5 rounded-full bg-white/[0.025] border border-white/[0.06] px-2.5 py-1 kiseki-mono text-[9.5px] uppercase tracking-[0.11em] text-[#9CA3AF]/85 hover:text-[#D4D4D8] hover:border-white/[0.12] transition-colors whitespace-nowrap shrink-0 select-none"
+          >
+            <span
+              className={`h-1 w-1 rounded-full ${
+                lastActivity?.kind === 'synced' ? 'bg-[#A78BFA]' : 'bg-[#71717A]'
+              }`}
+              aria-hidden="true"
+            />
+            {activityLabel}
+          </span>
+
           <button
             type="button"
             onClick={onExportBackup}
             aria-label="Export JSON Backup"
-            title="Export JSON Backup"
+            title={exportTitle}
             className="flex items-center justify-center p-1 sm:p-2 rounded-full text-[#A1A1AA] hover:text-[#F4F4F5] hover:bg-white/[0.06] border border-white/[0.07] hover:border-white/[0.16] transition-all duration-200 ease-out shrink-0 cursor-pointer focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[#A78BFA]/70"
           >
             <Download className="h-3.5 w-3.5" strokeWidth={1.5} />

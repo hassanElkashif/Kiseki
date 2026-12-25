@@ -53,6 +53,7 @@ interface DataBackupModalProps {
     userName: string
   ) => { added: number; updated: number; skipped: number; sampleTitles: string[] };
   onFlashError?: (message: string) => void;
+  onBackupExported?: () => void;
 }
 
 const EASE = [0.22, 1, 0.36, 1] as const;
@@ -67,6 +68,7 @@ export function DataBackupModal({
   onApplyBackupState,
   onImportAniListEntries,
   onFlashError,
+  onBackupExported,
 }: DataBackupModalProps) {
   const [activeTab, setActiveTab] = useState<BackupModalTab>(initialTab);
 
@@ -125,6 +127,7 @@ export function DataBackupModal({
     try {
       const filename = downloadBackupFile(currentState);
       setExportedFile(filename);
+      onBackupExported?.();
     } catch {
       const message = 'Could not generate backup file. Please try again.';
       setBackupError(message);

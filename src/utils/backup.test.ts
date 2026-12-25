@@ -7,6 +7,9 @@ import {
   AUTO_BACKUP_INTERVAL_MS,
   BACKUP_FORMAT_VERSION,
   createBackupPayload,
+  formatActivityTooltip,
+  formatCompactActivityLabel,
+  formatRelativeAge,
   getBackupFilename,
   mergeBackupState,
   parseAndValidateBackupJson,
@@ -17,6 +20,38 @@ import {
 test('getBackupFilename formats timestamped filename YYYY-MM-DD-HHmm', () => {
   const date = new Date(2026, 11, 24, 9, 5);
   assert.equal(getBackupFilename(date), 'kiseki-backup-2026-12-24-0905.json');
+});
+
+test('formatRelativeAge and activity label formatters handle saved, exported, and synced states', () => {
+  const now = Date.UTC(2026, 11, 25, 18, 0, 0);
+  assert.equal(formatRelativeAge(now - 20_000, now), 'just now');
+  assert.equal(formatRelativeAge(now - 4 * 60_000, now), '4m ago');
+  assert.equal(formatRelativeAge(now - 3 * 3_600_000, now), '3h ago');
+  assert.equal(formatRelativeAge(now - 2 * 86_400_000, now), '2d ago');
+
+  assert.equal(
+    formatCompactActivityLabel({ kind: 'saved', atMs: now - 5 * 60_000 }, now),
+    'Saved 5m ago'
+  );
+  assert.equal(
+    formatCompactActivityLabel({ kind: 'exported', atMs: now - 10_000 }, now),
+    'Saved just now'
+  );
+  assert.equal(
+    formatCompactActivityLabel({ kind: 'synced', atMs: now - 2 * 60_000 }, now),
+    'Synced 2m ago'
+  );
+  assert.ok(
+    formatActivityTooltip({ kind: 'synced', atMs: now - 2 * 60_000 }, now).startsWith(
+      'Last synced with AniList 2m ago'
+    )
+  );
+  assert.ok(
+    formatActivityTooltip({ kind: 'exported', atMs: now - 2 * 60_000 }, now).startsWith(
+      'Last JSON backup exported 2m ago'
+    )
+  );
+  assert.equal(formatActivityTooltip(null, now), 'Export JSON Backup');
 });
 
 test('shouldTriggerAutoBackup triggers after 5+ edits or every 30 minutes when enabled', () => {

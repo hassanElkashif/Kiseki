@@ -67,6 +67,83 @@ export function shouldTriggerAutoBackup(params: {
   return params.editsSinceBackup >= AUTO_BACKUP_EDIT_THRESHOLD;
 }
 
+export const SYNC_ACTIVITY_STORAGE_KEY = 'kiseki_last_sync_activity_v1';
+
+export type SyncActivityKind = 'saved' | 'exported' | 'synced';
+
+export interface SyncActivity {
+  kind: SyncActivityKind;
+  atMs: number;
+}
+
+export function loadSyncActivity(): SyncActivity | null {
+  if (typeof window === 'undefined') return null;
+  try {
+    const raw = window.localStorage.getItem(SYNC_ACTIVITY_STORAGE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as Partial<SyncActivity>;
+    if (
+      (parsed.kind !== 'saved' && parsed.kind !== 'exported' && parsed.kind !== 'synced') ||
+      typeof parsed.atMs !== 'number' ||
+      !Number.isFinite(parsed.atMs)
+    ) {
+      return null;
+    }
+    return { kind: parsed.kind, atMs: parsed.atMs };
+  } catch {
+    return null;
+  }
+}
+
+export function saveSyncActivity(activity: SyncActivity): void {
+  if (typeof window === 'undefined') return;
+  try {
+    window.localStorage.setItem(SYNC_ACTIVITY_STORAGE_KEY, JSON.stringify(activity));
+  } catch {
+    // Ignore storage quota errors
+  }
+}
+
+export function formatRelativeAge(atMs: number, nowMs = Date.now()): string {
+  const diffMs = Math.max(0, nowMs - atMs);
+  if (diffMs < 60 * 1000) return 'just now';
+  const minutes = Math.floor(diffMs / (60 * 1000));
+  if (minutes < 60) return `${minutes}m ago`;
+  const hours = Math.floor(minutes / 60);
+  if (hours < 24) return `${hours}h ago`;
+  const days = Math.floor(hours / 24);
+  return `${days}d ago`;
+}
+
+export function formatCompactActivityLabel(
+  activity: SyncActivity | null,
+  nowMs = Date.now()
+): string {
+  if (!activity) return 'Saved just now';
+  const age = formatRelativeAge(activity.atMs, nowMs);
+  if (activity.kind === 'synced') return `Synced ${age}`;
+  return `Saved ${age}`;
+}
+
+export function formatActivityTooltip(
+  activity: SyncActivity | null,
+  nowMs = Date.now()
+): string {
+  if (!activity) return 'Export JSON Backup';
+  const age = formatRelativeAge(activity.atMs, nowMs);
+  const timeStr = new Date(activity.atMs).toLocaleTimeString('en-US', {
+    hour: 'numeric',
+    minute: '2-digit',
+  });
+  const prefix =
+    activity.kind === 'synced'
+      ? 'Last synced with AniList'
+      : activity.kind === 'exported'
+        ? 'Last JSON backup exported'
+        : 'Last saved locally';
+  return `${prefix} ${age} (${timeStr})`;
+}
+
 export function createBackupPayload(state: AppState, now = new Date()): KisekiBackupPayload {
   return {
     app: 'kiseki',

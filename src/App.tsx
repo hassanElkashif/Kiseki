@@ -44,7 +44,15 @@ import {
   sanitizeExternalUrl,
   saveSettings,
 } from './utils/settings';
-import { downloadBackupFile, shouldTriggerAutoBackup } from './utils/backup';
+import {
+  SYNC_ACTIVITY_STORAGE_KEY,
+  downloadBackupFile,
+  loadSyncActivity,
+  saveSyncActivity,
+  shouldTriggerAutoBackup,
+  type SyncActivity,
+  type SyncActivityKind,
+} from './utils/backup';
 import {
   DISMISSED_ALERTS_STORAGE_KEY,
   NOTIFIED_ALERTS_STORAGE_KEY,
@@ -108,12 +116,52 @@ export default function App() {
   );
   const [alertClockMs, setAlertClockMs] = useState<number>(() => Date.now());
 
+  const [lastActivity, setLastActivity] = useState<SyncActivity | null>(() =>
+    loadSyncActivity()
+  );
+  const hasMountedSaveRef = useRef(false);
+  const suppressNextSaveActivityRef = useRef(false);
+
+  const recordActivity = useCallback((kind: SyncActivityKind) => {
+    const next: SyncActivity = { kind, atMs: Date.now() };
+    setLastActivity(next);
+    saveSyncActivity(next);
+  }, []);
+
   const [recentPulseId, setRecentPulseId] = useState<string | null>(null);
   const [toastMessage, setToastMessage] = useState<string | null>(null);
 
   useEffect(() => {
     saveArchiveState(state);
-  }, [state]);
+    if (!hasMountedSaveRef.current) {
+      hasMountedSaveRef.current = true;
+      setLastActivity((prev) => {
+        if (prev) return prev;
+        const seeded: SyncActivity = { kind: 'saved', atMs: Date.now() };
+        saveSyncActivity(seeded);
+        return seeded;
+      });
+      return;
+    }
+    if (suppressNextSaveActivityRef.current) {
+      suppressNextSaveActivityRef.current = false;
+      return;
+    }
+    recordActivity('saved');
+  }, [state, recordActivity]);
+
+  // Reflect localStorage updates from other browser tabs
+  useEffect(() => {
+    const onStorage = (e: StorageEvent) => {
+      if (e.key === SYNC_ACTIVITY_STORAGE_KEY) {
+        setLastActivity(loadSyncActivity());
+      } else if (e.key === 'kiseki_archive_v1' || e.key === 'kiseki_settings_v1') {
+        setLastActivity({ kind: 'saved', atMs: Date.now() });
+      }
+    };
+    window.addEventListener('storage', onStorage);
+    return () => window.removeEventListener('storage', onStorage);
+  }, []);
 
   useEffect(() => {
     saveSettings(settings);
@@ -154,9 +202,10 @@ export default function App() {
       };
       setAniListAuth(verified);
       saveAniListAuth(verified);
+      recordActivity('synced');
       flashToast(`Connected AniList · @${viewer.name}`);
     });
-  }, [flashToast]);
+  }, [flashToast, recordActivity]);
 
   // Hydrate pre-populated Anime (AniList) & K/C-Drama (TMDB) entries on startup
   useEffect(() => {
@@ -164,6 +213,7 @@ export default function App() {
     void hydrateSeedAnimeFromAniList(
       state.shows,
       (showId, media) => {
+        suppressNextSaveActivityRef.current = true;
         setState((prev) => ({
           ...prev,
           shows: prev.shows.map((s) =>
@@ -176,6 +226,7 @@ export default function App() {
     void hydrateSeedDramasFromTMDB(
       state.shows,
       (showId, details) => {
+        suppressNextSaveActivityRef.current = true;
         setState((prev) => ({
           ...prev,
           shows: prev.shows.map((s) =>
@@ -311,6 +362,7 @@ export default function App() {
       }
 
       if (Object.keys(trailerPatches).length > 0) {
+        suppressNextSaveActivityRef.current = true;
         setState((prev) => ({
           ...prev,
           shows: prev.shows.map((s) =>
@@ -463,10 +515,13 @@ export default function App() {
         progress: show.episodesWatched,
         score: show.rating,
       }).then((outcome) => {
+        if (outcome.ok) {
+          recordActivity('synced');
+        }
         flashToast(outcome.message);
       });
     },
-    [aniListAuth, flashToast]
+    [aniListAuth, flashToast, recordActivity]
   );
 
   const editsSinceBackupRef = useRef(0);
@@ -482,8 +537,9 @@ export default function App() {
     downloadBackupFile(state);
     editsSinceBackupRef.current = 0;
     lastAutoBackupAtRef.current = Date.now();
+    recordActivity('exported');
     flashToast('Backup saved');
-  }, [state, flashToast]);
+  }, [state, flashToast, recordActivity]);
 
   // Optional smart auto-backup: once after 5+ edits, or every 30 minutes of changes
   useEffect(() => {
@@ -498,9 +554,10 @@ export default function App() {
       downloadBackupFile(state);
       editsSinceBackupRef.current = 0;
       lastAutoBackupAtRef.current = Date.now();
+      recordActivity('exported');
       flashToast('Auto-backup saved');
     }
-  }, [userEditTick, state, settings.autoBackupEnabled, flashToast]);
+  }, [userEditTick, state, settings.autoBackupEnabled, flashToast, recordActivity]);
 
   const handleStepEpisode = useCallback(
     (showId: string, delta: number) => {
@@ -824,8 +881,10 @@ export default function App() {
         ...state,
         shows: result.shows,
       };
+      suppressNextSaveActivityRef.current = true;
       setState(nextState);
       saveArchiveState(nextState);
+      recordActivity('synced');
       flashToast(
         `AniList (@${userName}) · +${result.added} new, ${result.updated} updated`
       );
@@ -844,7 +903,7 @@ export default function App() {
         sampleTitles: result.sampleTitles,
       };
     },
-    [flashToast, state, fetchAiringForShows, markUserEdit]
+    [flashToast, state, fetchAiringForShows, markUserEdit, recordActivity]
   );
 
   const handleDeleteShow = useCallback(
@@ -945,6 +1004,8 @@ export default function App() {
           onExportBackup={handleQuickExportBackup}
           onOpenSettings={() => setIsSettingsOpen(true)}
           aniListUserName={aniListAuth?.user?.name || null}
+          lastActivity={lastActivity}
+          nowMs={alertClockMs}
           alerts={unreadAlerts}
           onStepEpisode={handleStepEpisode}
           onWatchNow={handleRadarWatchNow}
@@ -1137,6 +1198,7 @@ export default function App() {
               onApplyBackupState={handleApplyBackupState}
               onImportAniListEntries={handleImportAniListEntries}
               onFlashError={flashToast}
+              onBackupExported={() => recordActivity('exported')}
             />
           )}
 
