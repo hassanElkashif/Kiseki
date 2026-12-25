@@ -21,7 +21,9 @@ import {
 import {
   classifyRadarItems,
   formatRadarCountdown,
+  getShowsNeedingRadarRefresh,
   isRadarCacheFresh,
+  isRadarEntryFresh,
   RADAR_CACHE_TTL_MS,
 } from './radar';
 import { INITIAL_SHOWS } from '../data/seed';
@@ -286,5 +288,30 @@ test('radar helpers check 6h TTL, format countdowns, and group into Today/Week/U
   assert.deepEqual(
     ongoingBacklog.behind.map((item) => item.show.id),
     ['chainsaw-man']
+  );
+
+  // Per-entry freshness & automatic refresh selection
+  assert.equal(isRadarEntryFresh({ fetchedAt: now - RADAR_CACHE_TTL_MS + 1000 }, now), true);
+  assert.equal(isRadarEntryFresh({ fetchedAt: now - RADAR_CACHE_TTL_MS - 1000 }, now), false);
+  assert.equal(isRadarEntryFresh(undefined, now), false);
+
+  const testShows = [
+    { ...INITIAL_SHOWS[0], id: 'fresh', status: 'watching' as const, kind: 'Anime' as const, anilistId: 1 },
+    { ...INITIAL_SHOWS[0], id: 'missing', status: 'watching' as const, kind: 'Anime' as const, anilistId: 2 },
+    { ...INITIAL_SHOWS[0], id: 'stale', status: 'planned' as const, kind: 'K-Drama' as const, tmdbId: 3 },
+    { ...INITIAL_SHOWS[0], id: 'done', status: 'completed' as const, kind: 'Anime' as const, anilistId: 4 },
+    { ...INITIAL_SHOWS[0], id: 'no-id', status: 'watching' as const, kind: 'Anime' as const, anilistId: undefined },
+  ];
+  const needing = getShowsNeedingRadarRefresh(
+    testShows,
+    {
+      fresh: { showId: 'fresh', source: 'anilist', fetchedAt: now - 1000 },
+      stale: { showId: 'stale', source: 'tmdb', fetchedAt: now - RADAR_CACHE_TTL_MS - 500 },
+    },
+    now
+  );
+  assert.deepEqual(
+    needing.map((s) => s.id),
+    ['missing', 'stale']
   );
 });

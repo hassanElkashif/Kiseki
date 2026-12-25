@@ -47,6 +47,36 @@ export function isRadarCacheFresh(cache: RadarCacheMap | null, nowMs = Date.now(
   return nowMs - cache.updatedAt < RADAR_CACHE_TTL_MS;
 }
 
+export function isRadarEntryFresh(
+  record: Pick<RadarAiringRecord, 'fetchedAt'> | undefined | null,
+  nowMs = Date.now()
+): boolean {
+  if (!record || typeof record.fetchedAt !== 'number' || !Number.isFinite(record.fetchedAt)) {
+    return false;
+  }
+  return nowMs - record.fetchedAt < RADAR_CACHE_TTL_MS;
+}
+
+export function hasRadarSourceId(show: ShowEntry): boolean {
+  return Boolean(
+    (show.kind === 'Anime' && show.anilistId) ||
+      ((show.kind === 'K-Drama' || show.kind === 'C-Drama') && show.tmdbId)
+  );
+}
+
+export function getShowsNeedingRadarRefresh(
+  shows: ShowEntry[],
+  entries: Record<string, RadarAiringRecord>,
+  nowMs = Date.now()
+): ShowEntry[] {
+  return shows.filter(
+    (show) =>
+      (show.status === 'watching' || show.status === 'planned') &&
+      hasRadarSourceId(show) &&
+      !isRadarEntryFresh(entries[show.id], nowMs)
+  );
+}
+
 export function parseTmdbAirDateToMs(dateStr?: string | null): number | undefined {
   if (!dateStr || !/^\d{4}-\d{2}-\d{2}$/.test(dateStr)) return undefined;
   const [y, m, d] = dateStr.split('-').map((n) => Number.parseInt(n, 10));

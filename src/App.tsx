@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AnimatePresence, MotionConfig, motion } from 'framer-motion';
 import { MOOD_MAP, MOOD_STAMPS } from './data/seed';
 import type {
@@ -30,10 +30,11 @@ import {
   mapTmdbToShowUpdate,
 } from './utils/tmdb';
 import {
-  isRadarCacheFresh,
+  getShowsNeedingRadarRefresh,
   loadRadarCache,
   parseTmdbAirDateToMs,
   saveRadarCache,
+  type RadarCacheMap,
 } from './utils/radar';
 import {
   buildCustomWatchUrl,
@@ -180,114 +181,146 @@ export default function App() {
     return () => window.removeEventListener('keydown', onKeyDown);
   }, []);
 
-  // Fetch unified Airing Radar schedule with 6-hour localStorage TTL
-  const refreshRadar = useCallback(
-    async (force = false) => {
-      const existingCache = loadRadarCache();
-      if (!force && isRadarCacheFresh(existingCache)) {
-        setRadarCache(existingCache);
-        return;
-      }
-
-      const targets = state.shows.filter(
-        (s) => s.status === 'watching' || s.status === 'planned'
-      );
-      if (targets.length === 0) return;
-
-      setIsRefreshingRadar(true);
-      const nextEntries: Record<string, RadarAiringRecord> = {
-        ...(existingCache?.entries || {}),
-      };
-      const nowMs = Date.now();
-
-      try {
-        const animeWithIds = targets.filter((s) => s.kind === 'Anime' && s.anilistId);
-        const dramaWithIds = targets.filter(
-          (s) => (s.kind === 'K-Drama' || s.kind === 'C-Drama') && s.tmdbId
-        );
-
-        const [aniResults, tmdbResults] = await Promise.all([
-          fetchAniListAiringBatch(animeWithIds.map((s) => s.anilistId!)),
-          Promise.all(
-            dramaWithIds.map(async (show) => ({
-              show,
-              info: await fetchTmdbAiringInfo(show.tmdbId!),
-            }))
-          ),
-        ]);
-
-        const trailerPatches: Record<string, ShowTrailer> = {};
-
-        for (const show of animeWithIds) {
-          const info = aniResults.get(show.anilistId!);
-          if (!info) continue;
-          const nextEp = info.nextAiringEpisode;
-          nextEntries[show.id] = {
-            showId: show.id,
-            source: 'anilist',
-            status: info.status || undefined,
-            nextEpisodeNumber: nextEp?.episode,
-            nextAiringAtMs: nextEp ? nextEp.airingAt * 1000 : undefined,
-            nextAirDateOnly: false,
-            lastAiredEpisodeNumber: nextEp
-              ? Math.max(0, nextEp.episode - 1)
-              : info.status === 'FINISHED' && info.episodes
-                ? info.episodes
-                : undefined,
-            fetchedAt: nowMs,
-          };
-          if (info.trailer?.id && info.trailer?.site) {
-            trailerPatches[show.id] = {
-              site: info.trailer.site,
-              key: info.trailer.id,
-            };
-          }
-        }
-
-        for (const { show, info } of tmdbResults) {
-          if (!info) continue;
-          nextEntries[show.id] = {
-            showId: show.id,
-            source: 'tmdb',
-            status: info.status,
-            nextEpisodeNumber: info.nextEpisode?.episode_number,
-            nextEpisodeName: info.nextEpisode?.name,
-            nextAiringAtMs: parseTmdbAirDateToMs(info.nextEpisode?.air_date),
-            nextAirDateOnly: true,
-            lastAiredEpisodeNumber: info.lastEpisode?.episode_number,
-            fetchedAt: nowMs,
-          };
-        }
-
-        if (Object.keys(trailerPatches).length > 0) {
-          setState((prev) => ({
-            ...prev,
-            shows: prev.shows.map((s) =>
-              trailerPatches[s.id] && !s.trailer?.key
-                ? { ...s, trailer: trailerPatches[s.id] }
-                : s
-            ),
-          }));
-        }
-
-        const nextCache = { updatedAt: nowMs, entries: nextEntries };
-        setRadarCache(nextCache);
-        saveRadarCache(nextCache);
-        if (force) flashToast('Airing Radar updated');
-      } catch {
-        if (force) flashToast('Could not refresh Radar — showing cached data.');
-      } finally {
-        setIsRefreshingRadar(false);
-      }
-    },
-    [state.shows, flashToast]
-  );
+  const radarCacheRef = useRef<RadarCacheMap | null>(radarCache);
+  const inFlightRadarIdsRef = useRef<Set<string>>(new Set());
+  const failedRadarCooldownRef = useRef<Map<string, number>>(new Map());
 
   useEffect(() => {
-    if (activeView === 'radar') {
-      void refreshRadar(false);
+    radarCacheRef.current = radarCache;
+  }, [radarCache]);
+
+  // Fetch airing data only for the specified shows and merge into local cache immediately
+  const fetchAiringForShows = useCallback(async (targets: ShowEntry[]) => {
+    const nowMs = Date.now();
+    const cooldownMs = 5 * 60 * 1000;
+    const eligible = targets.filter((show) => {
+      if (show.status !== 'watching' && show.status !== 'planned') return false;
+      const hasId =
+        (show.kind === 'Anime' && show.anilistId) ||
+        ((show.kind === 'K-Drama' || show.kind === 'C-Drama') && show.tmdbId);
+      if (!hasId) return false;
+      if (inFlightRadarIdsRef.current.has(show.id)) return false;
+      const lastAttempt = failedRadarCooldownRef.current.get(show.id);
+      if (lastAttempt && nowMs - lastAttempt < cooldownMs) return false;
+      return true;
+    });
+
+    if (eligible.length === 0) return;
+
+    for (const show of eligible) {
+      inFlightRadarIdsRef.current.add(show.id);
     }
-  }, [activeView, refreshRadar]);
+    setIsRefreshingRadar(true);
+
+    try {
+      const animeWithIds = eligible.filter((s) => s.kind === 'Anime' && s.anilistId);
+      const dramaWithIds = eligible.filter(
+        (s) => (s.kind === 'K-Drama' || s.kind === 'C-Drama') && s.tmdbId
+      );
+
+      const [aniResults, tmdbResults] = await Promise.all([
+        animeWithIds.length > 0
+          ? fetchAniListAiringBatch(animeWithIds.map((s) => s.anilistId!))
+          : Promise.resolve(new Map()),
+        Promise.all(
+          dramaWithIds.map(async (show) => ({
+            show,
+            info: await fetchTmdbAiringInfo(show.tmdbId!),
+          }))
+        ),
+      ]);
+
+      const fetchedAt = Date.now();
+      const baseEntries = radarCacheRef.current?.entries || loadRadarCache()?.entries || {};
+      const nextEntries: Record<string, RadarAiringRecord> = { ...baseEntries };
+      const trailerPatches: Record<string, ShowTrailer> = {};
+      let updatedAny = false;
+
+      for (const show of animeWithIds) {
+        const info = aniResults.get(show.anilistId!);
+        if (!info) {
+          failedRadarCooldownRef.current.set(show.id, fetchedAt);
+          continue;
+        }
+        failedRadarCooldownRef.current.delete(show.id);
+        const nextEp = info.nextAiringEpisode;
+        nextEntries[show.id] = {
+          showId: show.id,
+          source: 'anilist',
+          status: info.status || undefined,
+          nextEpisodeNumber: nextEp?.episode,
+          nextAiringAtMs: nextEp ? nextEp.airingAt * 1000 : undefined,
+          nextAirDateOnly: false,
+          lastAiredEpisodeNumber: nextEp
+            ? Math.max(0, nextEp.episode - 1)
+            : info.status === 'FINISHED' && info.episodes
+              ? info.episodes
+              : undefined,
+          fetchedAt,
+        };
+        updatedAny = true;
+        if (info.trailer?.id && info.trailer?.site) {
+          trailerPatches[show.id] = {
+            site: info.trailer.site,
+            key: info.trailer.id,
+          };
+        }
+      }
+
+      for (const { show, info } of tmdbResults) {
+        if (!info) {
+          failedRadarCooldownRef.current.set(show.id, fetchedAt);
+          continue;
+        }
+        failedRadarCooldownRef.current.delete(show.id);
+        nextEntries[show.id] = {
+          showId: show.id,
+          source: 'tmdb',
+          status: info.status,
+          nextEpisodeNumber: info.nextEpisode?.episode_number,
+          nextEpisodeName: info.nextEpisode?.name,
+          nextAiringAtMs: parseTmdbAirDateToMs(info.nextEpisode?.air_date),
+          nextAirDateOnly: true,
+          lastAiredEpisodeNumber: info.lastEpisode?.episode_number,
+          fetchedAt,
+        };
+        updatedAny = true;
+      }
+
+      if (Object.keys(trailerPatches).length > 0) {
+        setState((prev) => ({
+          ...prev,
+          shows: prev.shows.map((s) =>
+            trailerPatches[s.id] && !s.trailer?.key
+              ? { ...s, trailer: trailerPatches[s.id] }
+              : s
+          ),
+        }));
+      }
+
+      if (updatedAny) {
+        const nextCache: RadarCacheMap = { updatedAt: fetchedAt, entries: nextEntries };
+        radarCacheRef.current = nextCache;
+        setRadarCache(nextCache);
+        saveRadarCache(nextCache);
+      }
+    } finally {
+      for (const show of eligible) {
+        inFlightRadarIdsRef.current.delete(show.id);
+      }
+      setIsRefreshingRadar(inFlightRadarIdsRef.current.size > 0);
+    }
+  }, []);
+
+  // Automatically refresh only missing or 6h-expired entries when Radar tab opens
+  useEffect(() => {
+    if (activeView !== 'radar') return;
+    const currentEntries = radarCacheRef.current?.entries || loadRadarCache()?.entries || {};
+    const staleOrMissing = getShowsNeedingRadarRefresh(state.shows, currentEntries);
+    if (staleOrMissing.length > 0) {
+      void fetchAiringForShows(staleOrMissing);
+    }
+  }, [activeView, state.shows, fetchAiringForShows]);
 
   const syncShowToAniListIfLinked = useCallback(
     (show: ShowEntry) => {
@@ -357,6 +390,7 @@ export default function App() {
   const handleUpdateStatus = useCallback(
     (showId: string, status: WatchStatus) => {
       let syncedEntry: ShowEntry | null = null;
+      let movedIntoActive: ShowEntry | null = null;
       const todayIso = new Date().toISOString().slice(0, 10);
       setState((prev) => ({
         ...prev,
@@ -371,12 +405,21 @@ export default function App() {
             lastUpdated: todayIso,
           };
           syncedEntry = next;
+          const wasActive = show.status === 'watching' || show.status === 'planned';
+          const isNowActive = status === 'watching' || status === 'planned';
+          if (isNowActive && !wasActive) {
+            movedIntoActive = next;
+          }
           return next;
         }),
       }));
       if (syncedEntry) syncShowToAniListIfLinked(syncedEntry);
+      if (movedIntoActive) {
+        failedRadarCooldownRef.current.delete(showId);
+        void fetchAiringForShows([movedIntoActive]);
+      }
     },
-    [syncShowToAniListIfLinked]
+    [syncShowToAniListIfLinked, fetchAiringForShows]
   );
 
   const handleUpdateScore = useCallback(
@@ -401,14 +444,29 @@ export default function App() {
       showId: string,
       patch: Partial<Pick<ShowEntry, 'imdbId' | 'tmdbId' | 'trailer' | 'watchProviders'>>
     ) => {
+      let needsRadarFetch: ShowEntry | null = null;
       setState((prev) => ({
         ...prev,
-        shows: prev.shows.map((show) =>
-          show.id === showId ? { ...show, ...patch } : show
-        ),
+        shows: prev.shows.map((show) => {
+          if (show.id !== showId) return show;
+          const next = { ...show, ...patch };
+          if (
+            patch.tmdbId &&
+            !show.tmdbId &&
+            (next.kind === 'K-Drama' || next.kind === 'C-Drama') &&
+            (next.status === 'watching' || next.status === 'planned')
+          ) {
+            needsRadarFetch = next;
+          }
+          return next;
+        }),
       }));
+      if (needsRadarFetch) {
+        failedRadarCooldownRef.current.delete(showId);
+        void fetchAiringForShows([needsRadarFetch]);
+      }
     },
-    []
+    [fetchAiringForShows]
   );
 
   const handleDisconnectAniList = useCallback(() => {
@@ -505,9 +563,13 @@ export default function App() {
       } else {
         flashToast(`Pinned · ${entry.title}`);
         setActiveView('board');
+        if (entry.status === 'watching' || entry.status === 'planned') {
+          failedRadarCooldownRef.current.delete(entry.id);
+          void fetchAiringForShows([entry]);
+        }
       }
     },
-    [flashToast]
+    [flashToast, fetchAiringForShows]
   );
 
   const handleImportCsvRows = useCallback(
@@ -561,8 +623,15 @@ export default function App() {
       saveArchiveState(nextState);
       setSelectedShowId(null);
       flashToast(message);
+      const staleOrMissing = getShowsNeedingRadarRefresh(
+        nextState.shows,
+        radarCacheRef.current?.entries || {}
+      );
+      if (staleOrMissing.length > 0) {
+        void fetchAiringForShows(staleOrMissing);
+      }
     },
-    [flashToast]
+    [flashToast, fetchAiringForShows]
   );
 
   const handleImportAniListEntries = useCallback(
@@ -578,6 +647,13 @@ export default function App() {
       flashToast(
         `AniList (@${userName}) · +${result.added} new, ${result.updated} updated`
       );
+      const staleOrMissing = getShowsNeedingRadarRefresh(
+        result.shows,
+        radarCacheRef.current?.entries || {}
+      );
+      if (staleOrMissing.length > 0) {
+        void fetchAiringForShows(staleOrMissing);
+      }
       return {
         added: result.added,
         updated: result.updated,
@@ -585,7 +661,7 @@ export default function App() {
         sampleTitles: result.sampleTitles,
       };
     },
-    [flashToast, state]
+    [flashToast, state, fetchAiringForShows]
   );
 
   const handleDeleteShow = useCallback(
@@ -607,6 +683,18 @@ export default function App() {
               : prev.pinnedQuoteShowId,
         };
       });
+      if (radarCacheRef.current?.entries[showId]) {
+        const nextEntries = { ...radarCacheRef.current.entries };
+        delete nextEntries[showId];
+        const nextCache: RadarCacheMap = {
+          updatedAt: radarCacheRef.current.updatedAt,
+          entries: nextEntries,
+        };
+        radarCacheRef.current = nextCache;
+        setRadarCache(nextCache);
+        saveRadarCache(nextCache);
+      }
+      failedRadarCooldownRef.current.delete(showId);
       setSelectedShowId(null);
       flashToast('Removed from archive');
     },
@@ -731,7 +819,6 @@ export default function App() {
                   radarRecords={radarCache?.entries || {}}
                   lastUpdatedAt={radarCache?.updatedAt || null}
                   isRefreshing={isRefreshingRadar}
-                  onRefresh={() => void refreshRadar(true)}
                   onStepEpisode={handleStepEpisode}
                   onSelectShow={setSelectedShowId}
                   onWatchNow={handleRadarWatchNow}

@@ -1,6 +1,6 @@
 import { useMemo, useState } from 'react';
 import { motion } from 'framer-motion';
-import { Clock, Play, Plus, Radio, RefreshCw } from 'lucide-react';
+import { Clock, Play, Plus, Radio } from 'lucide-react';
 import { MOOD_MAP } from '../data/seed';
 import type { RadarAiringRecord, RadarBucket, RadarFilter, ShowEntry } from '../types';
 import { formatIndex } from '../utils/archive';
@@ -12,7 +12,6 @@ interface RadarViewProps {
   radarRecords: Record<string, RadarAiringRecord>;
   lastUpdatedAt: number | null;
   isRefreshing: boolean;
-  onRefresh: () => void;
   onStepEpisode: (showId: string, delta: number) => void;
   onSelectShow: (showId: string) => void;
   onWatchNow: (show: ShowEntry) => void;
@@ -69,7 +68,6 @@ export function RadarView({
   radarRecords,
   lastUpdatedAt,
   isRefreshing,
-  onRefresh,
   onStepEpisode,
   onSelectShow,
   onWatchNow,
@@ -118,22 +116,20 @@ export function RadarView({
           </p>
         </div>
 
-        <div className="flex items-center gap-3 shrink-0">
-          <span className="kiseki-mono text-[10px] uppercase tracking-[0.14em] text-[#9CA3AF] hidden sm:inline">
-            {formatRelativeCacheTime(lastUpdatedAt)}
-          </span>
-          <button
-            type="button"
-            disabled={isRefreshing}
-            onClick={onRefresh}
-            className="inline-flex items-center justify-center gap-2 rounded-full bg-[#101014] hover:bg-[#17171D] disabled:opacity-60 border border-white/[0.1] px-4 py-2 text-[12px] font-medium text-[#E4E4E7] transition-colors whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[#A78BFA]/70"
+        <div className="flex items-center gap-2 shrink-0">
+          <span
+            className={`h-1.5 w-1.5 rounded-full ${
+              isRefreshing ? 'bg-[#A78BFA] animate-pulse' : 'bg-[#A78BFA]/70'
+            }`}
+            aria-hidden="true"
+          />
+          <span
+            role="status"
+            aria-live="polite"
+            className="kiseki-mono text-[10px] uppercase tracking-[0.14em] text-[#9CA3AF] whitespace-nowrap"
           >
-            <RefreshCw
-              className={`h-3.5 w-3.5 text-[#A78BFA]/90 ${isRefreshing ? 'animate-spin' : ''}`}
-              strokeWidth={1.5}
-            />
-            {isRefreshing ? 'Refreshing…' : 'Refresh Radar'}
-          </button>
+            {isRefreshing ? 'Syncing…' : formatRelativeCacheTime(lastUpdatedAt)}
+          </span>
         </div>
       </div>
 
@@ -192,13 +188,6 @@ export function RadarView({
             Finished catalog shows won’t appear here. Pin currently airing Anime or K-Dramas to
             track live episode countdowns.
           </p>
-          <button
-            type="button"
-            onClick={onRefresh}
-            className="mt-2 rounded-full bg-white/[0.08] hover:bg-white/[0.14] border border-white/[0.12] px-4 py-1.5 text-[12px] font-medium text-[#F4F4F5] transition-colors cursor-pointer"
-          >
-            Check Again
-          </button>
         </div>
       ) : (
         <div className="flex flex-col gap-12">
