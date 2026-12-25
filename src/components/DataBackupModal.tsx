@@ -4,13 +4,15 @@ import {
   AlertCircle,
   CheckCircle2,
   Download,
+  Link2,
   Loader2,
+  LogOut,
   RefreshCw,
   Upload,
   UserSearch,
   X,
 } from 'lucide-react';
-import type { AppState } from '../types';
+import type { AniListAuthState, AppState } from '../types';
 import { formatIndex } from '../utils/archive';
 import {
   fetchAniListUserCollection,
@@ -41,6 +43,9 @@ interface ImportSummary {
 interface DataBackupModalProps {
   currentState: AppState;
   initialTab?: BackupModalTab;
+  aniListAuth?: AniListAuthState | null;
+  onOpenSettings?: () => void;
+  onDisconnectAniList?: () => void;
   onClose: () => void;
   onApplyBackupState: (nextState: AppState, toastMessage: string) => void;
   onImportAniListEntries: (
@@ -55,6 +60,9 @@ const EASE = [0.22, 1, 0.36, 1] as const;
 export function DataBackupModal({
   currentState,
   initialTab = 'backup',
+  aniListAuth,
+  onOpenSettings,
+  onDisconnectAniList,
   onClose,
   onApplyBackupState,
   onImportAniListEntries,
@@ -546,6 +554,47 @@ export function DataBackupModal({
               status while preserving custom quotes, moods, reflections, and all K-Drama/C-Drama
               entries.
             </p>
+
+            {/* Optional Two-Way OAuth Sync Card */}
+            <div className="rounded-[12px] border border-white/[0.08] bg-[#0B0B0F]/75 p-4 flex flex-wrap items-center justify-between gap-3">
+              <div className="flex items-center gap-2.5 min-w-0">
+                <Link2 className="h-4 w-4 text-[#A78BFA] shrink-0" strokeWidth={1.6} />
+                <div className="min-w-0">
+                  <p className="text-[13px] font-medium text-[#F4F4F5]">
+                    {aniListAuth
+                      ? `Two-Way Sync Active · @${aniListAuth.user?.name || 'AniList'}`
+                      : 'Want automatic two-way sync?'}
+                  </p>
+                  <p className="text-[11.5px] text-[#9CA3AF]">
+                    {aniListAuth
+                      ? 'Changes to episodes, status, and scores push automatically.'
+                      : 'Connect your AniList OAuth Client ID inside Settings (optional).'}
+                  </p>
+                </div>
+              </div>
+
+              {aniListAuth ? (
+                <button
+                  type="button"
+                  onClick={onDisconnectAniList}
+                  className="inline-flex items-center gap-1.5 rounded-full border border-white/[0.14] hover:border-rose-400/45 hover:text-rose-300 px-3 py-1.5 text-[11.5px] font-medium text-[#E4E4E7] transition-colors cursor-pointer shrink-0"
+                >
+                  <LogOut className="h-3.5 w-3.5" strokeWidth={1.5} />
+                  Disconnect
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => {
+                    onClose();
+                    onOpenSettings?.();
+                  }}
+                  className="rounded-full bg-white/[0.08] hover:bg-white/[0.14] border border-white/[0.12] px-3.5 py-1.5 text-[11.5px] font-medium text-[#F4F4F5] transition-colors cursor-pointer shrink-0"
+                >
+                  Configure OAuth
+                </button>
+              )}
+            </div>
           </div>
         )}
 

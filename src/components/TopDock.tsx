@@ -1,5 +1,5 @@
 import { motion } from 'framer-motion';
-import { Dices, Plus, Search } from 'lucide-react';
+import { Dices, Plus, Search, Settings } from 'lucide-react';
 import type { ViewMode } from '../types';
 
 interface TopDockProps {
@@ -8,11 +8,14 @@ interface TopDockProps {
   onOpenGacha: () => void;
   onOpenPin: () => void;
   onOpenSearch: () => void;
+  onOpenSettings: () => void;
+  aniListUserName?: string | null;
 }
 
 const NAV_ITEMS: { id: ViewMode; label: string }[] = [
   { id: 'board', label: 'Board' },
   { id: 'watching', label: 'Watching' },
+  { id: 'radar', label: 'Radar' },
   { id: 'soul', label: 'Soul' },
 ];
 
@@ -22,6 +25,8 @@ export function TopDock({
   onOpenGacha,
   onOpenPin,
   onOpenSearch,
+  onOpenSettings,
+  aniListUserName,
 }: TopDockProps) {
   return (
     <>
@@ -33,22 +38,23 @@ export function TopDock({
         }}
         aria-hidden="true"
       />
-      <header className="fixed top-4 inset-x-0 z-30 flex justify-center px-3 sm:px-6 pointer-events-none">
+      <header className="fixed top-4 inset-x-0 z-30 flex justify-center px-2 sm:px-6 pointer-events-none">
         <nav
           aria-label="Primary navigation"
-          className="kiseki-glass pointer-events-auto flex items-center justify-between gap-1.5 sm:gap-5 w-full max-w-[1160px] rounded-full px-2.5 sm:px-4 py-1.5 sm:py-2"
+          className="kiseki-glass pointer-events-auto flex items-center justify-between gap-1 sm:gap-5 w-full max-w-[1160px] rounded-full px-2 sm:px-4 py-1.5 sm:py-2"
         >
         {/* Left: Minimal Brand Mark */}
         <button
           type="button"
           onClick={() => onChangeView('board')}
-          className="flex items-center gap-1.5 sm:gap-2 pl-1 pr-0.5 sm:pl-1.5 sm:pr-1 py-1 text-left whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[#A78BFA]/70 rounded-full group cursor-pointer"
+          aria-label="Kiseki home"
+          className="flex items-center gap-1.5 sm:gap-2 px-1.5 py-1.5 sm:pl-1.5 sm:pr-1 sm:py-1 text-left whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[#A78BFA]/70 rounded-full group cursor-pointer"
         >
           <span
-            className="hidden sm:block h-1.5 w-1.5 rounded-full bg-[#A78BFA] opacity-85 transition-opacity group-hover:opacity-100"
+            className="block h-1.5 w-1.5 rounded-full bg-[#A78BFA] opacity-85 transition-opacity group-hover:opacity-100"
             aria-hidden="true"
           />
-          <span className="text-[11px] sm:text-[13px] font-semibold tracking-[0.14em] sm:tracking-[0.2em] text-[#F4F4F5] uppercase">
+          <span className="hidden sm:inline text-[13px] font-semibold tracking-[0.2em] text-[#F4F4F5] uppercase">
             Kiseki
           </span>
           <span className="kiseki-mono text-[10px] tracking-[0.16em] text-[#9CA3AF] hidden sm:inline">
@@ -71,7 +77,7 @@ export function TopDock({
                 type="button"
                 aria-selected={isActive}
                 onClick={() => onChangeView(item.id)}
-                className={`relative px-2 sm:px-4 py-1 sm:py-1.5 text-[11px] sm:text-[12px] font-medium tracking-tight rounded-full transition-colors whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[#A78BFA]/70 ${
+                className={`relative px-2 sm:px-3.5 py-1 sm:py-1.5 text-[10.5px] sm:text-[12px] font-medium tracking-tight rounded-full transition-colors whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[#A78BFA]/70 ${
                   isActive ? 'text-[#F4F4F5]' : 'text-[#9CA3AF] hover:text-[#F4F4F5]'
                 }`}
               >
@@ -90,7 +96,7 @@ export function TopDock({
         </div>
 
         {/* Right: Actions */}
-        <div className="flex items-center gap-1 sm:gap-2 shrink-0">
+        <div className="flex items-center gap-0.5 sm:gap-2 shrink-0">
           <button
             type="button"
             onClick={onOpenGacha}
@@ -119,6 +125,26 @@ export function TopDock({
           >
             <Search className="h-3.5 w-3.5" strokeWidth={1.5} />
             <span className="kiseki-mono text-[10px] tracking-[0.08em] hidden lg:inline">⌘K</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={onOpenSettings}
+            aria-label="Launcher and Sync Settings"
+            title={
+              aniListUserName
+                ? `Settings · AniList synced (@${aniListUserName})`
+                : 'Launcher & Sync Settings'
+            }
+            className="relative flex items-center justify-center p-1.5 sm:p-2 rounded-full text-[#A1A1AA] hover:text-[#F4F4F5] hover:bg-white/[0.06] border border-white/[0.07] transition-all shrink-0 cursor-pointer focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[#A78BFA]/70"
+          >
+            <Settings className="h-3.5 w-3.5" strokeWidth={1.5} />
+            {aniListUserName && (
+              <span
+                className="absolute top-1 right-1 h-1.5 w-1.5 rounded-full bg-[#A78BFA]"
+                aria-hidden="true"
+              />
+            )}
           </button>
         </div>
         </nav>

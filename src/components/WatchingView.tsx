@@ -22,6 +22,8 @@ const STATUS_TABS: { id: WatchStatus | 'all'; label: string }[] = [
   { id: 'watching', label: 'Watching' },
   { id: 'completed', label: 'Completed' },
   { id: 'planned', label: 'Backlog' },
+  { id: 'paused', label: 'Paused' },
+  { id: 'dropped', label: 'Dropped' },
 ];
 
 export function WatchingView({
@@ -57,7 +59,9 @@ export function WatchingView({
       const order: Record<WatchStatus, number> = {
         watching: 0,
         planned: 1,
-        completed: 2,
+        paused: 2,
+        completed: 3,
+        dropped: 4,
       };
       return order[a.status] - order[b.status] || a.index - b.index;
     });

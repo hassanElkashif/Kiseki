@@ -11,18 +11,55 @@ import type {
 import { stepEpisode } from './utils/archive';
 import {
   hydrateSeedAnimeFromAniList,
+  fetchAniListAiringBatch,
   mapAniListToShowUpdate,
   mergeAniListCollectionIntoShows,
   type AniListCollectionEntry,
 } from './utils/anilist';
-import { hydrateSeedDramasFromTMDB, mapTmdbToShowUpdate } from './utils/tmdb';
+import {
+  clearOAuthHashFromUrl,
+  extractAccessTokenFromHash,
+  fetchAniListViewer,
+  loadAniListAuth,
+  saveAniListAuth,
+  syncAniListMediaListEntry,
+} from './utils/anilistAuth';
+import {
+  hydrateSeedDramasFromTMDB,
+  fetchTmdbAiringInfo,
+  mapTmdbToShowUpdate,
+} from './utils/tmdb';
+import {
+  isRadarCacheFresh,
+  loadRadarCache,
+  parseTmdbAirDateToMs,
+  saveRadarCache,
+} from './utils/radar';
+import {
+  buildCustomWatchUrl,
+  buildStremioUrl,
+  loadSettings,
+  sanitizeExternalUrl,
+  saveSettings,
+} from './utils/settings';
 import { loadArchiveState, saveArchiveState } from './utils/storage';
+import type {
+  AniListAuthState,
+  KisekiSettings,
+  PlayerLaunchRequest,
+  RadarAiringRecord,
+  ShowTrailer,
+  WatchStatus,
+} from './types';
 import { BoardView } from './components/BoardView';
 import { CsvImportModal } from './components/CsvImportModal';
 import { DataBackupModal } from './components/DataBackupModal';
 import { GachaModal } from './components/GachaModal';
 import { PinModal } from './components/PinModal';
+import { PlayerModal } from './components/PlayerModal';
+import { RadarView } from './components/RadarView';
 import { SearchModal } from './components/SearchModal';
+import { SettingsModal } from './components/SettingsModal';
 import { ShowDetailModal } from './components/ShowDetailModal';
 import { SoulView } from './components/SoulView';
 import { TopDock } from './components/TopDock';
@@ -30,6 +67,9 @@ import { WatchingView } from './components/WatchingView';
 
 export default function App() {
   const [state, setState] = useState<AppState>(() => loadArchiveState());
+  const [settings, setSettings] = useState<KisekiSettings>(() => loadSettings());
+  const [aniListAuth, setAniListAuth] = useState<AniListAuthState | null>(() => loadAniListAuth());
+
   const [activeView, setActiveView] = useState<ViewMode>('board');
   const [activeMood, setActiveMood] = useState<MoodStampId | 'all'>('all');
   const [hoveredMoodHex, setHoveredMoodHex] = useState<string | null>(null);
@@ -38,8 +78,13 @@ export default function App() {
   const [isPinOpen, setIsPinOpen] = useState(false);
   const [isCsvOpen, setIsCsvOpen] = useState(false);
   const [isBackupOpen, setIsBackupOpen] = useState(false);
+  const [isSettingsOpen, setIsSettingsOpen] = useState(false);
   const [isGachaOpen, setIsGachaOpen] = useState(false);
   const [isSearchOpen, setIsSearchOpen] = useState(false);
+  const [playerRequest, setPlayerRequest] = useState<PlayerLaunchRequest | null>(null);
+
+  const [radarCache, setRadarCache] = useState(() => loadRadarCache());
+  const [isRefreshingRadar, setIsRefreshingRadar] = useState(false);
 
   const [recentPulseId, setRecentPulseId] = useState<string | null>(null);
   const [toastMessage, setToastMessage] = useState<string | null>(null);
@@ -47,6 +92,49 @@ export default function App() {
   useEffect(() => {
     saveArchiveState(state);
   }, [state]);
+
+  useEffect(() => {
+    saveSettings(settings);
+  }, [settings]);
+
+  const flashToast = useCallback((msg: string) => {
+    setToastMessage(msg);
+    window.setTimeout(() => {
+      setToastMessage((curr) => (curr === msg ? null : curr));
+    }, 2600);
+  }, []);
+
+  // Capture AniList Implicit Grant OAuth token from URL hash fragment on mount
+  useEffect(() => {
+    const token = extractAccessTokenFromHash(window.location.hash);
+    if (!token) return;
+    clearOAuthHashFromUrl();
+
+    const provisional: AniListAuthState = {
+      token,
+      user: null,
+      connectedAt: new Date().toISOString().slice(0, 10),
+    };
+    setAniListAuth(provisional);
+    saveAniListAuth(provisional);
+
+    void fetchAniListViewer(token).then((viewer) => {
+      if (!viewer) {
+        saveAniListAuth(null);
+        setAniListAuth(null);
+        flashToast('AniList sign-in failed — check your Client ID & redirect URL.');
+        return;
+      }
+      const verified: AniListAuthState = {
+        token,
+        user: viewer,
+        connectedAt: new Date().toISOString().slice(0, 10),
+      };
+      setAniListAuth(verified);
+      saveAniListAuth(verified);
+      flashToast(`Connected AniList · @${viewer.name}`);
+    });
+  }, [flashToast]);
 
   // Hydrate pre-populated Anime (AniList) & K/C-Drama (TMDB) entries on startup
   useEffect(() => {
@@ -92,16 +180,135 @@ export default function App() {
     return () => window.removeEventListener('keydown', onKeyDown);
   }, []);
 
-  const flashToast = useCallback((msg: string) => {
-    setToastMessage(msg);
-    window.setTimeout(() => {
-      setToastMessage((curr) => (curr === msg ? null : curr));
-    }, 2400);
-  }, []);
+  // Fetch unified Airing Radar schedule with 6-hour localStorage TTL
+  const refreshRadar = useCallback(
+    async (force = false) => {
+      const existingCache = loadRadarCache();
+      if (!force && isRadarCacheFresh(existingCache)) {
+        setRadarCache(existingCache);
+        return;
+      }
+
+      const targets = state.shows.filter(
+        (s) => s.status === 'watching' || s.status === 'planned'
+      );
+      if (targets.length === 0) return;
+
+      setIsRefreshingRadar(true);
+      const nextEntries: Record<string, RadarAiringRecord> = {
+        ...(existingCache?.entries || {}),
+      };
+      const nowMs = Date.now();
+
+      try {
+        const animeWithIds = targets.filter((s) => s.kind === 'Anime' && s.anilistId);
+        const dramaWithIds = targets.filter(
+          (s) => (s.kind === 'K-Drama' || s.kind === 'C-Drama') && s.tmdbId
+        );
+
+        const [aniResults, tmdbResults] = await Promise.all([
+          fetchAniListAiringBatch(animeWithIds.map((s) => s.anilistId!)),
+          Promise.all(
+            dramaWithIds.map(async (show) => ({
+              show,
+              info: await fetchTmdbAiringInfo(show.tmdbId!),
+            }))
+          ),
+        ]);
+
+        const trailerPatches: Record<string, ShowTrailer> = {};
+
+        for (const show of animeWithIds) {
+          const info = aniResults.get(show.anilistId!);
+          if (!info) continue;
+          const nextEp = info.nextAiringEpisode;
+          nextEntries[show.id] = {
+            showId: show.id,
+            source: 'anilist',
+            status: info.status || undefined,
+            nextEpisodeNumber: nextEp?.episode,
+            nextAiringAtMs: nextEp ? nextEp.airingAt * 1000 : undefined,
+            nextAirDateOnly: false,
+            lastAiredEpisodeNumber: nextEp
+              ? Math.max(0, nextEp.episode - 1)
+              : info.status === 'FINISHED' && info.episodes
+                ? info.episodes
+                : undefined,
+            fetchedAt: nowMs,
+          };
+          if (info.trailer?.id && info.trailer?.site) {
+            trailerPatches[show.id] = {
+              site: info.trailer.site,
+              key: info.trailer.id,
+            };
+          }
+        }
+
+        for (const { show, info } of tmdbResults) {
+          if (!info) continue;
+          nextEntries[show.id] = {
+            showId: show.id,
+            source: 'tmdb',
+            status: info.status,
+            nextEpisodeNumber: info.nextEpisode?.episode_number,
+            nextEpisodeName: info.nextEpisode?.name,
+            nextAiringAtMs: parseTmdbAirDateToMs(info.nextEpisode?.air_date),
+            nextAirDateOnly: true,
+            lastAiredEpisodeNumber: info.lastEpisode?.episode_number,
+            fetchedAt: nowMs,
+          };
+        }
+
+        if (Object.keys(trailerPatches).length > 0) {
+          setState((prev) => ({
+            ...prev,
+            shows: prev.shows.map((s) =>
+              trailerPatches[s.id] && !s.trailer?.key
+                ? { ...s, trailer: trailerPatches[s.id] }
+                : s
+            ),
+          }));
+        }
+
+        const nextCache = { updatedAt: nowMs, entries: nextEntries };
+        setRadarCache(nextCache);
+        saveRadarCache(nextCache);
+        if (force) flashToast('Airing Radar updated');
+      } catch {
+        if (force) flashToast('Could not refresh Radar — showing cached data.');
+      } finally {
+        setIsRefreshingRadar(false);
+      }
+    },
+    [state.shows, flashToast]
+  );
+
+  useEffect(() => {
+    if (activeView === 'radar') {
+      void refreshRadar(false);
+    }
+  }, [activeView, refreshRadar]);
+
+  const syncShowToAniListIfLinked = useCallback(
+    (show: ShowEntry) => {
+      if (!aniListAuth?.token || show.kind !== 'Anime' || !show.anilistId) return;
+      void syncAniListMediaListEntry({
+        token: aniListAuth.token,
+        mediaId: show.anilistId,
+        status: show.status,
+        progress: show.episodesWatched,
+        score: show.rating,
+      }).then((outcome) => {
+        flashToast(outcome.message);
+      });
+    },
+    [aniListAuth, flashToast]
+  );
 
   const handleStepEpisode = useCallback(
     (showId: string, delta: number) => {
       let completedTitle: string | null = null;
+      let syncedEntry: ShowEntry | null = null;
       const todayIso = new Date().toISOString().slice(0, 10);
 
       setState((prev) => {
@@ -117,6 +324,9 @@ export default function App() {
           if (delta > 0 && res.show.episodesWatched > show.episodesWatched && prev.lastLogDate !== todayIso) {
             incrementedStreak += 1;
             nextLogDate = todayIso;
+          }
+          if (res.show.episodesWatched !== show.episodesWatched) {
+            syncedEntry = res.show;
           }
           return res.show;
         });
@@ -136,8 +346,111 @@ export default function App() {
           setRecentPulseId((curr) => (curr === showId ? null : curr));
         }, 1250);
       }
+
+      if (syncedEntry) {
+        syncShowToAniListIfLinked(syncedEntry);
+      }
     },
-    [flashToast]
+    [flashToast, syncShowToAniListIfLinked]
+  );
+
+  const handleUpdateStatus = useCallback(
+    (showId: string, status: WatchStatus) => {
+      let syncedEntry: ShowEntry | null = null;
+      const todayIso = new Date().toISOString().slice(0, 10);
+      setState((prev) => ({
+        ...prev,
+        shows: prev.shows.map((show) => {
+          if (show.id !== showId) return show;
+          const nextWatched =
+            status === 'completed' ? show.totalEpisodes : show.episodesWatched;
+          const next: ShowEntry = {
+            ...show,
+            status,
+            episodesWatched: nextWatched,
+            lastUpdated: todayIso,
+          };
+          syncedEntry = next;
+          return next;
+        }),
+      }));
+      if (syncedEntry) syncShowToAniListIfLinked(syncedEntry);
+    },
+    [syncShowToAniListIfLinked]
+  );
+
+  const handleUpdateScore = useCallback(
+    (showId: string, score: number) => {
+      let syncedEntry: ShowEntry | null = null;
+      setState((prev) => ({
+        ...prev,
+        shows: prev.shows.map((show) => {
+          if (show.id !== showId) return show;
+          const next: ShowEntry = { ...show, rating: score };
+          syncedEntry = next;
+          return next;
+        }),
+      }));
+      if (syncedEntry) syncShowToAniListIfLinked(syncedEntry);
+    },
+    [syncShowToAniListIfLinked]
+  );
+
+  const handleUpdateShowMeta = useCallback(
+    (
+      showId: string,
+      patch: Partial<Pick<ShowEntry, 'imdbId' | 'tmdbId' | 'trailer' | 'watchProviders'>>
+    ) => {
+      setState((prev) => ({
+        ...prev,
+        shows: prev.shows.map((show) =>
+          show.id === showId ? { ...show, ...patch } : show
+        ),
+      }));
+    },
+    []
+  );
+
+  const handleDisconnectAniList = useCallback(() => {
+    setAniListAuth(null);
+    saveAniListAuth(null);
+    flashToast('Disconnected AniList sync');
+  }, [flashToast]);
+
+  const handleRadarWatchNow = useCallback(
+    (show: ShowEntry) => {
+      if (settings.defaultWatchAction === 'stremio') {
+        const link = document.createElement('a');
+        link.href = buildStremioUrl(show);
+        link.click();
+        return;
+      }
+      if (settings.defaultWatchAction === 'custom') {
+        const url = buildCustomWatchUrl(settings.customUrlTemplate, show);
+        if (url) {
+          const link = document.createElement('a');
+          link.href = url;
+          link.target = '_blank';
+          link.rel = 'noopener noreferrer';
+          link.click();
+          return;
+        }
+        flashToast('Configure a Custom URL Template in Settings.');
+      }
+      if (settings.defaultWatchAction === 'official') {
+        const url = sanitizeExternalUrl(show.watchProviders?.link);
+        if (url) {
+          const link = document.createElement('a');
+          link.href = url;
+          link.target = '_blank';
+          link.rel = 'noopener noreferrer';
+          link.click();
+          return;
+        }
+      }
+      setSelectedShowId(show.id);
+    },
+    [settings, flashToast]
   );
 
   const handleCycleMood = useCallback((showId: string) => {
@@ -357,6 +670,8 @@ export default function App() {
           onOpenGacha={() => setIsGachaOpen(true)}
           onOpenPin={() => setIsPinOpen(true)}
           onOpenSearch={() => setIsSearchOpen(true)}
+          onOpenSettings={() => setIsSettingsOpen(true)}
+          aniListUserName={aniListAuth?.user?.name || null}
         />
 
         {/* Main Workspace Views */}
@@ -398,6 +713,28 @@ export default function App() {
                   onSelectShow={setSelectedShowId}
                   onOpenCsvImport={() => setIsCsvOpen(true)}
                   onOpenDataBackup={() => setIsBackupOpen(true)}
+                  recentPulseId={recentPulseId}
+                />
+              </motion.div>
+            )}
+
+            {activeView === 'radar' && (
+              <motion.div
+                key="view-radar"
+                initial={{ opacity: 0, y: 10 }}
+                animate={{ opacity: 1, y: 0 }}
+                exit={{ opacity: 0, y: -8 }}
+                transition={{ duration: 0.28, ease: [0.22, 1, 0.36, 1] }}
+              >
+                <RadarView
+                  shows={state.shows}
+                  radarRecords={radarCache?.entries || {}}
+                  lastUpdatedAt={radarCache?.updatedAt || null}
+                  isRefreshing={isRefreshingRadar}
+                  onRefresh={() => void refreshRadar(true)}
+                  onStepEpisode={handleStepEpisode}
+                  onSelectShow={setSelectedShowId}
+                  onWatchNow={handleRadarWatchNow}
                   recentPulseId={recentPulseId}
                 />
               </motion.div>
@@ -457,13 +794,28 @@ export default function App() {
             <ShowDetailModal
               key={`detail-${selectedShow.id}`}
               show={selectedShow}
+              settings={settings}
               isFavoriteHero={state.favoriteHeroId === selectedShow.id}
               isPinnedQuote={state.pinnedQuoteShowId === selectedShow.id}
               recentPulseId={recentPulseId}
+              disableEscape={isSettingsOpen || Boolean(playerRequest)}
               onClose={() => setSelectedShowId(null)}
               onStepEpisode={handleStepEpisode}
+              onUpdateStatus={handleUpdateStatus}
+              onUpdateScore={handleUpdateScore}
               onUpdateMood={handleUpdateMood}
               onUpdateReflection={handleUpdateReflection}
+              onUpdateShowMeta={handleUpdateShowMeta}
+              onOpenPlayer={(mode, trailer) =>
+                setPlayerRequest({
+                  show: selectedShow,
+                  mode,
+                  trailerKey: trailer?.key,
+                  trailerSite: trailer?.site,
+                })
+              }
+              onOpenSettings={() => setIsSettingsOpen(true)}
+              onNotify={flashToast}
               onSetFavoriteHero={(id) => {
                 setState((prev) => ({ ...prev, favoriteHeroId: id }));
                 flashToast('Updated #1 All-Time Hero');
@@ -499,10 +851,49 @@ export default function App() {
             <DataBackupModal
               key="data-backup-modal"
               currentState={state}
+              aniListAuth={aniListAuth}
+              onOpenSettings={() => setIsSettingsOpen(true)}
+              onDisconnectAniList={handleDisconnectAniList}
               onClose={() => setIsBackupOpen(false)}
               onApplyBackupState={handleApplyBackupState}
               onImportAniListEntries={handleImportAniListEntries}
               onFlashError={flashToast}
+            />
+          )}
+
+          {isSettingsOpen && (
+            <SettingsModal
+              key="settings-modal"
+              settings={settings}
+              sampleShow={selectedShow || state.shows[0]}
+              aniListAuth={aniListAuth}
+              onSaveSettings={(next) => {
+                setSettings(next);
+                flashToast('Settings saved');
+              }}
+              onDisconnectAniList={handleDisconnectAniList}
+              onClose={() => setIsSettingsOpen(false)}
+            />
+          )}
+
+          {playerRequest && (
+            <PlayerModal
+              key={`player-${playerRequest.show.id}`}
+              show={
+                state.shows.find((s) => s.id === playerRequest.show.id) ||
+                playerRequest.show
+              }
+              initialMode={playerRequest.mode}
+              trailer={
+                playerRequest.trailerKey && playerRequest.trailerSite
+                  ? {
+                      site: playerRequest.trailerSite,
+                      key: playerRequest.trailerKey,
+                    }
+                  : state.shows.find((s) => s.id === playerRequest.show.id)?.trailer
+              }
+              onClose={() => setPlayerRequest(null)}
+              onStepEpisode={handleStepEpisode}
             />
           )}
 

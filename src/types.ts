@@ -9,9 +9,9 @@ export type MediaKind = 'Anime' | 'K-Drama' | 'C-Drama' | 'Visual Note';
 
 export type CardFormat = 'poster' | 'still' | 'cluster';
 
-export type WatchStatus = 'watching' | 'completed' | 'planned';
+export type WatchStatus = 'watching' | 'completed' | 'planned' | 'paused' | 'dropped';
 
-export type ViewMode = 'board' | 'watching' | 'soul';
+export type ViewMode = 'board' | 'watching' | 'radar' | 'soul';
 
 export type PosterArtKey =
   | 'chainsaw'
@@ -59,6 +59,11 @@ export interface ShowEntry {
   genres?: string[];
   anilistId?: number;
   tmdbId?: number;
+  imdbId?: string;
+  mediaType?: 'tv' | 'movie';
+  trailer?: ShowTrailer | null;
+  watchProviders?: ShowWatchProviders;
+  airingStatus?: string;
   artKey?: PosterArtKey;
   quote: string;
   reflection: string;
@@ -69,6 +74,68 @@ export interface ShowEntry {
   lastUpdated: string;
   isPinnedByUser?: boolean;
   isFavoriteHero?: boolean;
+}
+
+export interface ShowTrailer {
+  site: string;
+  key: string;
+  name?: string;
+}
+
+export interface WatchProviderBadge {
+  name: string;
+  logoPath?: string;
+  kind: 'flatrate' | 'free' | 'rent' | 'buy';
+}
+
+export interface ShowWatchProviders {
+  region: string;
+  link?: string;
+  providers: WatchProviderBadge[];
+  fetchedAt: number;
+}
+
+export type DefaultWatchAction = 'ask' | 'stremio' | 'custom' | 'official';
+
+export interface KisekiSettings {
+  defaultWatchAction: DefaultWatchAction;
+  customUrlTemplate: string;
+  streamingRegion: string;
+  anilistClientId: string;
+}
+
+export interface AniListViewer {
+  id: number;
+  name: string;
+  avatar?: string;
+}
+
+export interface AniListAuthState {
+  token: string;
+  user: AniListViewer | null;
+  connectedAt: string;
+}
+
+export interface RadarAiringRecord {
+  showId: string;
+  source: 'anilist' | 'tmdb';
+  status?: string;
+  nextEpisodeNumber?: number;
+  nextEpisodeName?: string;
+  nextAiringAtMs?: number;
+  nextAirDateOnly?: boolean;
+  lastAiredEpisodeNumber?: number;
+  fetchedAt: number;
+}
+
+export type RadarBucket = 'today' | 'week' | 'upcoming' | 'behind';
+export type RadarFilter = 'all' | 'anime' | 'dramas' | 'behind';
+
+export interface PlayerLaunchRequest {
+  show: ShowEntry;
+  mode: 'trailer' | 'local';
+  trailerKey?: string;
+  trailerSite?: string;
 }
 
 export interface AniListMedia {
@@ -91,6 +158,10 @@ export interface AniListMedia {
   description: string | null;
   studios: {
     nodes: { name: string }[];
+  } | null;
+  trailer?: {
+    id: string | null;
+    site: string | null;
   } | null;
 }
 

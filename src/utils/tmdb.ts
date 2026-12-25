@@ -4,8 +4,11 @@ import type {
   MediaKind,
   MoodStampId,
   ShowEntry,
+  ShowTrailer,
+  ShowWatchProviders,
   TmdbTvDetails,
   TmdbTvResult,
+  WatchProviderBadge,
 } from '../types';
 import { deriveStatus } from './archive';
 
@@ -512,4 +515,205 @@ export async function hydrateSeedDramasFromTMDB(
       })
     );
   }
+}
+
+export interface TmdbAiringInfo {
+  id: number;
+  status?: string;
+  nextEpisode?: {
+    air_date: string;
+    episode_number: number;
+    name?: string;
+  } | null;
+  lastEpisode?: {
+    air_date?: string;
+    episode_number?: number;
+    name?: string;
+  } | null;
+}
+
+export async function fetchTmdbAiringInfo(
+  tmdbId: number,
+  signal?: AbortSignal
+): Promise<TmdbAiringInfo | null> {
+  const outcome = await fetchTmdbJson<{
+    id: number;
+    status?: string;
+    next_episode_to_air?: {
+      air_date: string;
+      episode_number: number;
+      name?: string;
+    } | null;
+    last_episode_to_air?: {
+      air_date?: string;
+      episode_number?: number;
+      name?: string;
+    } | null;
+  }>(`/tv/${tmdbId}`, { language: 'en-US' }, signal);
+
+  if (!outcome.data) return null;
+  return {
+    id: outcome.data.id,
+    status: outcome.data.status,
+    nextEpisode: outcome.data.next_episode_to_air || null,
+    lastEpisode: outcome.data.last_episode_to_air || null,
+  };
+}
+
+export async function fetchTmdbExternalIds(
+  tmdbId: number,
+  mediaType: 'tv' | 'movie' = 'tv',
+  signal?: AbortSignal
+): Promise<{ imdbId?: string } | null> {
+  const outcome = await fetchTmdbJson<{ imdb_id?: string | null }>(
+    `/${mediaType}/${tmdbId}/external_ids`,
+    {},
+    signal
+  );
+  if (!outcome.data) return null;
+  const imdb = outcome.data.imdb_id?.trim();
+  return {
+    imdbId: imdb && /^tt\d{5,12}$/.test(imdb) ? imdb : undefined,
+  };
+}
+
+interface TmdbWatchProviderRaw {
+  provider_name?: string;
+  logo_path?: string | null;
+}
+
+interface TmdbWatchProvidersResponse {
+  results?: Record<
+    string,
+    {
+      link?: string;
+      flatrate?: TmdbWatchProviderRaw[];
+      free?: TmdbWatchProviderRaw[];
+      rent?: TmdbWatchProviderRaw[];
+      buy?: TmdbWatchProviderRaw[];
+    }
+  >;
+}
+
+export async function fetchTmdbWatchProviders(
+  tmdbId: number,
+  region = 'US',
+  mediaType: 'tv' | 'movie' = 'tv',
+  signal?: AbortSignal
+): Promise<ShowWatchProviders | null> {
+  const outcome = await fetchTmdbJson<TmdbWatchProvidersResponse>(
+    `/${mediaType}/${tmdbId}/watch/providers`,
+    {},
+    signal
+  );
+  const results = outcome.data?.results;
+  if (!results) return null;
+
+  const upperRegion = region.toUpperCase();
+  const regionData = results[upperRegion] || results.US || null;
+  const effectiveRegion = results[upperRegion] ? upperRegion : results.US ? 'US' : upperRegion;
+
+  if (!regionData) {
+    return { region: upperRegion, providers: [], fetchedAt: Date.now() };
+  }
+
+  const seen = new Set<string>();
+  const providers: WatchProviderBadge[] = [];
+
+  const pushList = (
+    list: TmdbWatchProviderRaw[] | undefined,
+    kind: WatchProviderBadge['kind']
+  ) => {
+    for (const item of list ?? []) {
+      const name = item.provider_name?.trim();
+      if (!name || seen.has(name.toLowerCase())) continue;
+      seen.add(name.toLowerCase());
+      providers.push({
+        name,
+        logoPath: item.logo_path || undefined,
+        kind,
+      });
+    }
+  };
+
+  pushList(regionData.flatrate, 'flatrate');
+  pushList(regionData.free, 'free');
+  if (providers.length < 4) {
+    pushList(regionData.rent, 'rent');
+    pushList(regionData.buy, 'buy');
+  }
+
+  return {
+    region: effectiveRegion,
+    link: regionData.link,
+    providers: providers.slice(0, 6),
+    fetchedAt: Date.now(),
+  };
+}
+
+interface TmdbVideoItem {
+  key?: string;
+  site?: string;
+  type?: string;
+  official?: boolean;
+  name?: string;
+}
+
+export function pickBestTmdbVideo(videos?: TmdbVideoItem[] | null): ShowTrailer | null {
+  if (!videos || videos.length === 0) return null;
+  const youtube = videos.filter(
+    (v) => v.site?.toLowerCase() === 'youtube' && Boolean(v.key)
+  );
+  if (youtube.length === 0) return null;
+
+  const scoreVideo = (v: TmdbVideoItem): number => {
+    let score = 0;
+    const type = (v.type || '').toLowerCase();
+    if (type === 'trailer') score += 50;
+    else if (type === 'teaser') score += 30;
+    else if (type === 'clip') score += 15;
+    if (v.official) score += 20;
+    return score;
+  };
+
+  const sorted = [...youtube].sort((a, b) => scoreVideo(b) - scoreVideo(a));
+  const best = sorted[0];
+  if (!best.key) return null;
+  return {
+    site: 'youtube',
+    key: best.key,
+    name: best.name,
+  };
+}
+
+export async function fetchTmdbTrailer(
+  tmdbId: number,
+  mediaType: 'tv' | 'movie' = 'tv',
+  signal?: AbortSignal
+): Promise<ShowTrailer | null> {
+  const outcome = await fetchTmdbJson<{ results?: TmdbVideoItem[] }>(
+    `/${mediaType}/${tmdbId}/videos`,
+    { language: 'en-US' },
+    signal
+  );
+  return pickBestTmdbVideo(outcome.data?.results);
+}
+
+export async function lookupTmdbMatchForShow(
+  show: Pick<ShowEntry, 'title' | 'originalTitle' | 'year' | 'kind'>,
+  signal?: AbortSignal
+): Promise<{ tmdbId: number; imdbId?: string } | null> {
+  if (!getTmdbApiKey()) return null;
+  const outcome = await fetchTmdbJson<{ results?: TmdbTvResult[] }>(
+    '/search/tv',
+    { query: show.title, include_adult: 'false', language: 'en-US' },
+    signal
+  );
+  const best = pickBestTmdbMatch(outcome.data?.results ?? [], show);
+  if (!best) return null;
+  const ext = await fetchTmdbExternalIds(best.id, 'tv', signal);
+  return {
+    tmdbId: best.id,
+    imdbId: ext?.imdbId,
+  };
 }

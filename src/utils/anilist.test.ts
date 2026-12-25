@@ -81,13 +81,14 @@ test('mapAniListToNewShow builds a valid pinned show entry from live AniList res
   assert.equal(created.isPinnedByUser, true);
 });
 
-test('mapAniListStatusToWatchStatus maps statuses safely and skips DROPPED', () => {
+test('mapAniListStatusToWatchStatus maps all 5 AniList statuses cleanly', () => {
   assert.equal(mapAniListStatusToWatchStatus('CURRENT'), 'watching');
   assert.equal(mapAniListStatusToWatchStatus('REPEATING'), 'watching');
   assert.equal(mapAniListStatusToWatchStatus('COMPLETED'), 'completed');
   assert.equal(mapAniListStatusToWatchStatus('PLANNING'), 'planned');
-  assert.equal(mapAniListStatusToWatchStatus('PAUSED'), 'planned');
-  assert.equal(mapAniListStatusToWatchStatus('DROPPED'), null);
+  assert.equal(mapAniListStatusToWatchStatus('PAUSED'), 'paused');
+  assert.equal(mapAniListStatusToWatchStatus('DROPPED'), 'dropped');
+  assert.equal(mapAniListStatusToWatchStatus('UNKNOWN'), null);
 });
 
 test('deriveMoodFromGenres picks sensible Kiseki Mood Stamps from AniList genres', () => {
@@ -98,7 +99,7 @@ test('deriveMoodFromGenres picks sensible Kiseki Mood Stamps from AniList genres
   assert.equal(deriveMoodFromGenres(['Adventure', 'Fantasy']), 'melancholic-rain');
 });
 
-test('mergeAniListCollectionIntoShows deduplicates, updates progress, preserves custom notes & dramas, and skips dropped', () => {
+test('mergeAniListCollectionIntoShows deduplicates, updates progress, preserves custom notes & dramas, and maps all 5 statuses', () => {
   const entries: AniListCollectionEntry[] = [
     {
       id: 101,
@@ -156,9 +157,9 @@ test('mergeAniListCollectionIntoShows deduplicates, updates progress, preserves 
   const existingMonster = INITIAL_SHOWS.find((s) => s.id === 'monster')!;
   const result = mergeAniListCollectionIntoShows(INITIAL_SHOWS, entries, '2026-12-24');
 
-  assert.equal(result.added, 2);
+  assert.equal(result.added, 3);
   assert.equal(result.updated, 1);
-  assert.equal(result.skipped, 1);
+  assert.equal(result.skipped, 0);
 
   const updatedMonster = result.shows.find((s) => s.id === 'monster')!;
   assert.equal(updatedMonster.episodesWatched, 50);
@@ -172,8 +173,11 @@ test('mergeAniListCollectionIntoShows deduplicates, updates progress, preserves 
   assert.equal(bebop.mood, 'neon-adrenaline');
 
   const mushishi = result.shows.find((s) => s.anilistId === 457)!;
-  assert.equal(mushishi.status, 'planned');
+  assert.equal(mushishi.status, 'paused');
   assert.equal(mushishi.mood, 'cozy-solitude');
+
+  const dropped = result.shows.find((s) => s.anilistId === 999999)!;
+  assert.equal(dropped.status, 'dropped');
 
   // K-Drama / C-Drama entries stay intact
   assert.ok(result.shows.some((s) => s.id === 'the-rational-life' && s.kind === 'C-Drama'));

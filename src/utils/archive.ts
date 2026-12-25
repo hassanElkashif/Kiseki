@@ -62,7 +62,7 @@ export function calculateStats(shows: ShowEntry[], streakDays: number): ArchiveS
   for (const s of shows) {
     if (s.status === 'completed') completedCount += 1;
     else if (s.status === 'watching') watchingCount += 1;
-    else plannedCount += 1;
+    else if (s.status === 'planned' || s.status === 'paused') plannedCount += 1;
 
     totalMinutes += Math.max(0, s.episodesWatched) * Math.max(1, s.minutesPerEpisode || 24);
     progressSum += getProgressPercent(s);

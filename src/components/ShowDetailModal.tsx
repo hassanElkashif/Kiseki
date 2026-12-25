@@ -2,33 +2,67 @@ import { useEffect, useState } from 'react';
 import { motion } from 'framer-motion';
 import { Bookmark, Check, Crown, Minus, Plus, Trash2, X } from 'lucide-react';
 import { MOOD_MAP, MOOD_STAMPS } from '../data/seed';
-import type { MoodStampId, ShowEntry } from '../types';
+import type {
+  KisekiSettings,
+  MoodStampId,
+  ShowEntry,
+  ShowTrailer,
+  WatchStatus,
+} from '../types';
 import { formatEpisodeReadout, formatIndex, getProgressPercent } from '../utils/archive';
 import { ArtworkFrame } from './ArtworkFrame';
+import { WatchNowBar } from './WatchNowBar';
 
 interface ShowDetailModalProps {
   show: ShowEntry;
+  settings: KisekiSettings;
   isFavoriteHero: boolean;
   isPinnedQuote: boolean;
   recentPulseId: string | null;
+  disableEscape?: boolean;
   onClose: () => void;
   onStepEpisode: (showId: string, delta: number) => void;
+  onUpdateStatus: (showId: string, status: WatchStatus) => void;
+  onUpdateScore: (showId: string, score: number) => void;
   onUpdateMood: (showId: string, mood: MoodStampId) => void;
   onUpdateReflection: (showId: string, quote: string, reflection: string) => void;
+  onUpdateShowMeta: (
+    showId: string,
+    patch: Partial<Pick<ShowEntry, 'imdbId' | 'tmdbId' | 'trailer' | 'watchProviders'>>
+  ) => void;
+  onOpenPlayer: (mode: 'trailer' | 'local', trailer?: ShowTrailer | null) => void;
+  onOpenSettings: () => void;
+  onNotify: (msg: string) => void;
   onSetFavoriteHero: (showId: string) => void;
   onPinQuote: (showId: string) => void;
   onDeleteShow: (showId: string) => void;
 }
 
+const STATUS_OPTIONS: { id: WatchStatus; label: string }[] = [
+  { id: 'watching', label: 'Watching' },
+  { id: 'completed', label: 'Completed' },
+  { id: 'planned', label: 'Planning' },
+  { id: 'paused', label: 'Paused' },
+  { id: 'dropped', label: 'Dropped' },
+];
+
 export function ShowDetailModal({
   show,
+  settings,
   isFavoriteHero,
   isPinnedQuote,
   recentPulseId,
+  disableEscape = false,
   onClose,
   onStepEpisode,
+  onUpdateStatus,
+  onUpdateScore,
   onUpdateMood,
   onUpdateReflection,
+  onUpdateShowMeta,
+  onOpenPlayer,
+  onOpenSettings,
+  onNotify,
   onSetFavoriteHero,
   onPinQuote,
   onDeleteShow,
@@ -43,12 +77,13 @@ export function ShowDetailModal({
   }, [show.id, show.quote, show.reflection]);
 
   useEffect(() => {
+    if (disableEscape) return;
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') onClose();
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [onClose]);
+  }, [onClose, disableEscape]);
 
   const mood = MOOD_MAP[show.mood];
   const ambientColor = show.accentColor || mood.accentHex;
@@ -278,14 +313,36 @@ export function ShowDetailModal({
                 {show.genres && show.genres.length > 0 ? 'Genres & Atmosphere' : 'Atmosphere Traits'}
               </span>
               <div className="flex flex-wrap gap-2">
-                {(show.genres && show.genres.length > 0 ? [...show.genres, ...show.traits.slice(0, 2)] : show.traits).map((trait) => (
-                  <span
-                    key={trait}
-                    className="rounded-full border border-white/[0.08] bg-white/[0.03] px-3 py-1 text-[11px] text-[#E4E4E7]"
-                  >
-                    {trait}
-                  </span>
-                ))}
+                {(() => {
+                  const unique = new Map<string, string>();
+                  const addTag = (raw: string) => {
+                    const trimmed = raw.trim();
+                    if (!trimmed) return;
+                    const normalized = trimmed.toLowerCase();
+                    if (!unique.has(normalized)) unique.set(normalized, trimmed);
+                  };
+                  if (show.genres && show.genres.length > 0) {
+                    show.genres.forEach(addTag);
+                    let extraCount = 0;
+                    for (const trait of show.traits) {
+                      const normalized = trait.trim().toLowerCase();
+                      if (normalized && !unique.has(normalized) && extraCount < 2) {
+                        unique.set(normalized, trait.trim());
+                        extraCount += 1;
+                      }
+                    }
+                  } else {
+                    show.traits.forEach(addTag);
+                  }
+                  return Array.from(unique.entries()).map(([key, trait]) => (
+                    <span
+                      key={key}
+                      className="rounded-full border border-white/[0.08] bg-white/[0.03] px-3 py-1 text-[11px] text-[#E4E4E7]"
+                    >
+                      {trait}
+                    </span>
+                  ));
+                })()}
               </div>
             </div>
           </div>
@@ -339,7 +396,38 @@ export function ShowDetailModal({
                   }}
                 />
               </div>
+
+              {/* 5-Status Switcher (Syncs to AniList when connected) */}
+              <div className="flex flex-wrap gap-1.5 pt-1">
+                {STATUS_OPTIONS.map((opt) => {
+                  const active = show.status === opt.id;
+                  return (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      onClick={() => onUpdateStatus(show.id, opt.id)}
+                      className={`px-2.5 py-1 rounded-full kiseki-mono text-[9.5px] uppercase tracking-[0.1em] border transition-colors cursor-pointer ${
+                        active
+                          ? 'bg-[#A78BFA]/20 border-[#A78BFA]/45 text-[#F4F4F5]'
+                          : 'bg-white/[0.02] border-white/[0.07] text-[#9CA3AF] hover:text-[#F4F4F5]'
+                      }`}
+                    >
+                      {opt.label}
+                    </button>
+                  );
+                })}
+              </div>
             </div>
+
+            {/* Smart One-Click Watch Now Action Bar */}
+            <WatchNowBar
+              show={show}
+              settings={settings}
+              onUpdateShowMeta={onUpdateShowMeta}
+              onOpenPlayer={onOpenPlayer}
+              onOpenSettings={onOpenSettings}
+              onNotify={onNotify}
+            />
 
             {/* Studio / Rating Metadata */}
             <div className="rounded-2xl bg-[#101014] border border-white/[0.08] p-4 grid grid-cols-2 gap-3 text-[12px]">
@@ -350,10 +438,27 @@ export function ShowDetailModal({
                 <p className="text-[#E4E4E7] mt-1 font-medium">{show.studio}</p>
               </div>
               <div>
-                <p className="kiseki-mono text-[10px] uppercase tracking-[0.16em] text-[#9CA3AF]">
-                  Archive Rating
-                </p>
-                <p className="kiseki-mono text-[#E4E4E7] mt-1">{show.rating.toFixed(1)} / 10</p>
+                <label
+                  htmlFor="dossier-score-input"
+                  className="kiseki-mono text-[10px] uppercase tracking-[0.16em] text-[#9CA3AF] block"
+                >
+                  Score (/ 10)
+                </label>
+                <input
+                  id="dossier-score-input"
+                  type="number"
+                  min={0.5}
+                  max={10}
+                  step={0.1}
+                  value={show.rating}
+                  onChange={(e) => {
+                    const val = Number.parseFloat(e.target.value);
+                    if (Number.isFinite(val)) {
+                      onUpdateScore(show.id, Math.min(10, Math.max(0.5, Number(val.toFixed(1)))));
+                    }
+                  }}
+                  className="kiseki-mono text-[#E4E4E7] mt-1 w-20 bg-white/[0.04] border border-white/[0.1] rounded-[6px] px-2 py-0.5 text-[12.5px] focus:outline-none focus:border-[#A78BFA]/70"
+                />
               </div>
               {show.director && (
                 <div className="col-span-2 pt-2 border-t border-white/[0.06]">

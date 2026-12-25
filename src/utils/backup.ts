@@ -33,7 +33,13 @@ export type BackupParseResult =
 const VALID_MOODS = new Set<MoodStampId>(MOOD_STAMPS.map((m) => m.id));
 const VALID_KINDS = new Set<MediaKind>(['Anime', 'K-Drama', 'C-Drama', 'Visual Note']);
 const VALID_FORMATS = new Set<CardFormat>(['poster', 'still', 'cluster']);
-const VALID_STATUSES = new Set<WatchStatus>(['watching', 'completed', 'planned']);
+const VALID_STATUSES = new Set<WatchStatus>([
+  'watching',
+  'completed',
+  'planned',
+  'paused',
+  'dropped',
+]);
 
 export function getBackupFilename(now = new Date()): string {
   const year = now.getFullYear();
@@ -171,6 +177,24 @@ function sanitizeShowEntry(raw: unknown, fallbackIndex: number): ShowEntry | nul
     genres,
     anilistId: asOptionalPositiveInt(obj.anilistId),
     tmdbId: asOptionalPositiveInt(obj.tmdbId),
+    imdbId:
+      typeof obj.imdbId === 'string' && /^tt\d+$/.test(obj.imdbId.trim())
+        ? obj.imdbId.trim()
+        : undefined,
+    mediaType:
+      obj.mediaType === 'movie' || obj.mediaType === 'tv' ? obj.mediaType : undefined,
+    trailer:
+      obj.trailer &&
+      typeof obj.trailer === 'object' &&
+      typeof (obj.trailer as Record<string, unknown>).key === 'string' &&
+      typeof (obj.trailer as Record<string, unknown>).site === 'string'
+        ? {
+            site: String((obj.trailer as Record<string, unknown>).site),
+            key: String((obj.trailer as Record<string, unknown>).key),
+            name: asOptionalString((obj.trailer as Record<string, unknown>).name),
+          }
+        : undefined,
+    airingStatus: asOptionalString(obj.airingStatus),
     artKey: asOptionalString(obj.artKey) as ShowEntry['artKey'],
     quote: typeof obj.quote === 'string' ? obj.quote : '',
     reflection: typeof obj.reflection === 'string' ? obj.reflection : '',

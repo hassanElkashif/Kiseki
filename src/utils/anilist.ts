@@ -43,6 +43,10 @@ export const MEDIA_FIELDS = `
       name
     }
   }
+  trailer {
+    id
+    site
+  }
 `;
 
 const ID_MEDIA_QUERY = `
@@ -142,6 +146,10 @@ export function mapAniListToShowUpdate(show: ShowEntry, media: AniListMedia): Sh
     studio: studioName,
     genres: media.genres && media.genres.length > 0 ? media.genres.slice(0, 4) : show.genres,
     synopsis: cleanSynopsis || show.synopsis,
+    trailer:
+      media.trailer?.id && media.trailer?.site
+        ? { site: media.trailer.site, key: media.trailer.id }
+        : show.trailer,
   };
 }
 
@@ -202,6 +210,10 @@ export function mapAniListToNewShow(
     cast: [{ name: studioName, role: 'Studio', initials: studioName.slice(0, 2).toUpperCase() }],
     rating,
     lastUpdated: new Date().toISOString().slice(0, 10),
+    trailer:
+      media.trailer?.id && media.trailer?.site
+        ? { site: media.trailer.site, key: media.trailer.id }
+        : undefined,
     isPinnedByUser: true,
   };
 }
@@ -516,10 +528,11 @@ export function mapAniListStatusToWatchStatus(status?: string | null): WatchStat
     case 'COMPLETED':
       return 'completed';
     case 'PLANNING':
-    case 'PAUSED':
       return 'planned';
+    case 'PAUSED':
+      return 'paused';
     case 'DROPPED':
-      return null;
+      return 'dropped';
     default:
       return null;
   }
@@ -873,4 +886,63 @@ export function mergeAniListCollectionIntoShows(
     skipped,
     sampleTitles,
   };
+}
+
+export interface AniListAiringResponse {
+  id: number;
+  status: string | null;
+  episodes: number | null;
+  nextAiringEpisode: {
+    airingAt: number;
+    timeUntilAiring: number;
+    episode: number;
+  } | null;
+  trailer?: {
+    id: string | null;
+    site: string | null;
+  } | null;
+}
+
+const AIRING_BATCH_QUERY = `
+  query ($ids: [Int]) {
+    Page(perPage: 50) {
+      media(id_in: $ids, type: ANIME) {
+        id
+        status
+        episodes
+        nextAiringEpisode {
+          airingAt
+          timeUntilAiring
+          episode
+        }
+        trailer {
+          id
+          site
+        }
+      }
+    }
+  }
+`;
+
+export async function fetchAniListAiringBatch(
+  ids: number[],
+  signal?: AbortSignal
+): Promise<Map<number, AniListAiringResponse>> {
+  const uniqueIds = Array.from(new Set(ids.filter((id) => Number.isFinite(id) && id > 0)));
+  const results = new Map<number, AniListAiringResponse>();
+  if (uniqueIds.length === 0) return results;
+
+  for (let i = 0; i < uniqueIds.length; i += 50) {
+    if (signal?.aborted) break;
+    const chunk = uniqueIds.slice(i, i + 50);
+    const data = await postAniList<{ Page?: { media?: AniListAiringResponse[] } }>(
+      AIRING_BATCH_QUERY,
+      { ids: chunk },
+      signal
+    );
+    for (const item of data?.Page?.media ?? []) {
+      results.set(item.id, item);
+    }
+  }
+  return results;
 }
