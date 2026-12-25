@@ -102,6 +102,8 @@ export interface KisekiSettings {
   customUrlTemplate: string;
   streamingRegion: string;
   anilistClientId: string;
+  autoBackupEnabled?: boolean;
+  desktopNotificationsEnabled?: boolean;
 }
 
 export interface AniListViewer {

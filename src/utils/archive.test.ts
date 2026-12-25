@@ -4,6 +4,7 @@ import { INITIAL_SHOWS, SAMPLE_IMPORT_CSV } from '../data/seed';
 import {
   calculateMoodDNA,
   calculateStats,
+  extractAvailableGenres,
   filterShows,
   formatEpisodeReadout,
   formatIndex,
@@ -72,6 +73,22 @@ test('filterShows matches mood stamp and search text across scripts', () => {
 
   const empty = filterShows(INITIAL_SHOWS, 'cozy-solitude', 'chainsaw');
   assert.equal(empty.length, 0);
+
+  const genreShows = [
+    { ...INITIAL_SHOWS[0], id: 'g1', genres: ['Drama', 'Romance'] },
+    { ...INITIAL_SHOWS[1], id: 'g2', genres: ['Action', 'Sci-Fi'] },
+    { ...INITIAL_SHOWS[2], id: 'g3', genres: ['Slice of Life', 'Drama'] },
+  ];
+  const genres = extractAvailableGenres(genreShows);
+  assert.deepEqual(genres.slice(0, 5), ['Action', 'Romance', 'Sci-Fi', 'Slice of Life', 'Drama']);
+  assert.deepEqual(
+    filterShows(genreShows, 'all', '', 'sci-fi').map((s) => s.id),
+    ['g2']
+  );
+  assert.deepEqual(
+    filterShows(genreShows, 'all', '', 'drama').map((s) => s.id),
+    ['g1', 'g3']
+  );
 });
 
 test('pickGachaShow prioritizes unwatched entries deterministically', () => {

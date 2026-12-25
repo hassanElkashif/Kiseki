@@ -1,7 +1,10 @@
 import { useEffect, useState } from 'react';
 import { motion } from 'framer-motion';
 import {
+  Bell,
+  CalendarPlus,
   CheckCircle2,
+  Download,
   ExternalLink,
   Link2,
   LogOut,
@@ -9,6 +12,10 @@ import {
   X,
 } from 'lucide-react';
 import type { AniListAuthState, DefaultWatchAction, KisekiSettings, ShowEntry } from '../types';
+import {
+  getBrowserNotificationPermission,
+  type BrowserNotificationPermission,
+} from '../utils/alerts';
 import {
   buildAniListOAuthUrl,
   getEffectiveAniListClientId,
@@ -24,6 +31,8 @@ interface SettingsModalProps {
   aniListAuth: AniListAuthState | null;
   onSaveSettings: (next: KisekiSettings) => void;
   onDisconnectAniList: () => void;
+  onExportIcs: () => void;
+  onNotify: (msg: string) => void;
   onClose: () => void;
 }
 
@@ -42,10 +51,127 @@ export function SettingsModal({
   aniListAuth,
   onSaveSettings,
   onDisconnectAniList,
+  onExportIcs,
+  onNotify,
   onClose,
 }: SettingsModalProps) {
   const [draft, setDraft] = useState<KisekiSettings>(settings);
   const [savedFlag, setSavedFlag] = useState(false);
+  const [permission, setPermission] = useState<BrowserNotificationPermission>(() =>
+    getBrowserNotificationPermission()
+  );
+
+  const permissionBadge: { label: string; dotClass: string; textClass: string } =
+    permission === 'granted'
+      ? {
+          label: 'Enabled',
+          dotClass: 'bg-emerald-400',
+          textClass: 'text-emerald-300',
+        }
+      : permission === 'denied'
+        ? {
+            label: 'Blocked in browser settings',
+            dotClass: 'bg-rose-400',
+            textClass: 'text-rose-300',
+          }
+        : permission === 'unsupported'
+          ? {
+              label: 'Unsupported',
+              dotClass: 'bg-[#71717A]',
+              textClass: 'text-[#9CA3AF]',
+            }
+          : {
+              label: 'Not enabled',
+              dotClass: 'bg-[#A78BFA]/70',
+              textClass: 'text-[#A1A1AA]',
+            };
+
+  const handleToggleDesktopNotifications = async () => {
+    const nextEnabled = !draft.desktopNotificationsEnabled;
+    if (!nextEnabled) {
+      setDraft((prev) => ({ ...prev, desktopNotificationsEnabled: false }));
+      return;
+    }
+
+    const currentPerm = getBrowserNotificationPermission();
+    setPermission(currentPerm);
+
+    if (currentPerm === 'unsupported') {
+      setDraft((prev) => ({ ...prev, desktopNotificationsEnabled: false }));
+      onNotify('Browser notifications are not supported here.');
+      return;
+    }
+
+    if (currentPerm === 'granted') {
+      setDraft((prev) => ({ ...prev, desktopNotificationsEnabled: true }));
+      return;
+    }
+
+    if (currentPerm === 'denied') {
+      setDraft((prev) => ({ ...prev, desktopNotificationsEnabled: false }));
+      onNotify('Notifications are blocked in your browser settings.');
+      return;
+    }
+
+    try {
+      const result = await Notification.requestPermission();
+      setPermission(result);
+      if (result === 'granted') {
+        setDraft((prev) => ({ ...prev, desktopNotificationsEnabled: true }));
+        onNotify('Desktop notifications enabled');
+      } else {
+        setDraft((prev) => ({ ...prev, desktopNotificationsEnabled: false }));
+        onNotify('Notification permission was not granted.');
+      }
+    } catch {
+      setPermission(getBrowserNotificationPermission());
+      setDraft((prev) => ({ ...prev, desktopNotificationsEnabled: false }));
+    }
+  };
+
+  const handleSendTestNotification = async () => {
+    let currentPerm = getBrowserNotificationPermission();
+    setPermission(currentPerm);
+
+    if (currentPerm === 'unsupported') {
+      onNotify('Browser notifications are not supported here.');
+      return;
+    }
+
+    if (currentPerm === 'default') {
+      try {
+        currentPerm = await Notification.requestPermission();
+        setPermission(currentPerm);
+      } catch {
+        currentPerm = getBrowserNotificationPermission();
+        setPermission(currentPerm);
+      }
+    }
+
+    if (currentPerm === 'denied') {
+      onNotify('Notifications are blocked in your browser settings.');
+      return;
+    }
+
+    if (currentPerm !== 'granted') {
+      onNotify('Allow browser notifications to send a test alert.');
+      return;
+    }
+
+    try {
+      const testNotif = new Notification('Kiseki · Release Alert Test', {
+        body: 'Desktop notifications are working while this tab is open.',
+        icon: sampleShow?.imageUrl || undefined,
+      });
+      testNotif.onclick = () => {
+        window.focus();
+        testNotif.close();
+      };
+      onNotify('Test notification sent');
+    } catch {
+      onNotify('Could not display a native notification in this environment.');
+    }
+  };
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -213,6 +339,116 @@ export function SettingsModal({
               </option>
             ))}
           </select>
+        </div>
+
+        {/* Backup Reminder / Auto-Export */}
+        <div className="rounded-[12px] border border-white/[0.08] bg-[#0B0B0F]/80 p-4 flex items-center justify-between gap-4">
+          <div className="flex items-start gap-2.5 min-w-0">
+            <Download className="h-4 w-4 text-[#A78BFA] shrink-0 mt-0.5" strokeWidth={1.6} />
+            <div className="min-w-0">
+              <p className="text-[13px] font-medium text-[#F4F4F5]">
+                Backup Reminder / Auto-Export
+              </p>
+              <p className="text-[11.5px] text-[#9CA3AF] leading-relaxed mt-0.5">
+                Automatically downloads a timestamped JSON backup once per session after 5+ edits
+                (or every 30 minutes of changes). Off by default.
+              </p>
+            </div>
+          </div>
+
+          <button
+            type="button"
+            role="switch"
+            aria-checked={Boolean(draft.autoBackupEnabled)}
+            aria-label="Backup Reminder / Auto-Export"
+            onClick={() =>
+              setDraft((prev) => ({
+                ...prev,
+                autoBackupEnabled: !prev.autoBackupEnabled,
+              }))
+            }
+            className={`relative inline-flex h-6 w-11 shrink-0 items-center rounded-full border transition-colors duration-200 cursor-pointer focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[#A78BFA]/70 ${
+              draft.autoBackupEnabled
+                ? 'bg-[#A78BFA]/85 border-[#A78BFA]'
+                : 'bg-white/[0.07] border-white/[0.14]'
+            }`}
+          >
+            <span
+              className={`inline-block h-4 w-4 rounded-full bg-[#F4F4F5] transition-transform duration-200 ease-out ${
+                draft.autoBackupEnabled ? 'translate-x-6' : 'translate-x-1'
+              }`}
+            />
+          </button>
+        </div>
+
+        {/* Release Alerts */}
+        <div className="rounded-[12px] border border-white/[0.08] bg-[#0B0B0F]/80 p-4 flex flex-col gap-3.5">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <Bell className="h-3.5 w-3.5 text-[#A78BFA]" strokeWidth={1.6} />
+              <span className="kiseki-mono text-[10px] uppercase tracking-[0.18em] text-[#E4E4E7]">
+                Release Alerts
+              </span>
+            </div>
+            <span
+              data-testid="notification-permission-status"
+              className={`inline-flex items-center gap-1.5 kiseki-mono text-[9.5px] uppercase tracking-[0.1em] ${permissionBadge.textClass}`}
+            >
+              <span className={`h-1.5 w-1.5 rounded-full ${permissionBadge.dotClass}`} />
+              {permissionBadge.label}
+            </span>
+          </div>
+
+          <div className="flex items-center justify-between gap-4">
+            <div className="min-w-0">
+              <p className="text-[13px] font-medium text-[#F4F4F5]">
+                Desktop notifications (while tab is open)
+              </p>
+              <p className="text-[11.5px] text-[#9CA3AF] leading-relaxed mt-0.5">
+                Works while Kiseki is open in a browser tab. For closed-browser alerts, use
+                Export Calendar (.ics) below.
+              </p>
+            </div>
+
+            <button
+              type="button"
+              role="switch"
+              aria-checked={Boolean(draft.desktopNotificationsEnabled)}
+              aria-label="Desktop notifications (while tab is open)"
+              onClick={() => void handleToggleDesktopNotifications()}
+              className={`relative inline-flex h-6 w-11 shrink-0 items-center rounded-full border transition-colors duration-200 cursor-pointer focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[#A78BFA]/70 ${
+                draft.desktopNotificationsEnabled
+                  ? 'bg-[#A78BFA]/85 border-[#A78BFA]'
+                  : 'bg-white/[0.07] border-white/[0.14]'
+              }`}
+            >
+              <span
+                className={`inline-block h-4 w-4 rounded-full bg-[#F4F4F5] transition-transform duration-200 ease-out ${
+                  draft.desktopNotificationsEnabled ? 'translate-x-6' : 'translate-x-1'
+                }`}
+              />
+            </button>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2 pt-0.5">
+            <button
+              type="button"
+              onClick={() => void handleSendTestNotification()}
+              className="inline-flex items-center gap-1.5 rounded-full border border-white/[0.12] hover:border-[#A78BFA]/45 bg-white/[0.04] hover:bg-white/[0.08] px-3.5 py-1.5 text-[11.5px] font-medium text-[#E4E4E7] transition-colors cursor-pointer"
+            >
+              <Bell className="h-3.5 w-3.5 text-[#A78BFA]" strokeWidth={1.6} />
+              Send Test Notification
+            </button>
+
+            <button
+              type="button"
+              onClick={onExportIcs}
+              className="inline-flex items-center gap-1.5 rounded-full border border-white/[0.12] hover:border-[#A78BFA]/45 bg-white/[0.04] hover:bg-white/[0.08] px-3.5 py-1.5 text-[11.5px] font-medium text-[#E4E4E7] transition-colors cursor-pointer"
+            >
+              <CalendarPlus className="h-3.5 w-3.5 text-[#A78BFA]" strokeWidth={1.6} />
+              Export .ics Calendar
+            </button>
+          </div>
         </div>
 
         {/* Optional Two-Way AniList OAuth */}

@@ -122,14 +122,72 @@ export function getSoulAuraPalette(shows: ShowEntry[]): {
   };
 }
 
+const PRIORITY_GENRES = [
+  'Action',
+  'Romance',
+  'Sci-Fi',
+  'Mystery',
+  'Slice of Life',
+  'Drama',
+  'Fantasy',
+  'Thriller',
+  'Comedy',
+  'Psychological',
+  'Adventure',
+];
+
+export function extractAvailableGenres(shows: ShowEntry[], limit = 10): string[] {
+  const counts = new Map<string, { label: string; count: number }>();
+  for (const show of shows) {
+    const source = show.genres && show.genres.length > 0 ? show.genres : show.traits;
+    for (const raw of source) {
+      const label = raw.trim();
+      if (!label) continue;
+      const key = label.toLowerCase();
+      const existing = counts.get(key);
+      if (existing) {
+        existing.count += 1;
+      } else {
+        counts.set(key, { label, count: 1 });
+      }
+    }
+  }
+
+  const ordered: string[] = [];
+  const used = new Set<string>();
+
+  for (const preferred of PRIORITY_GENRES) {
+    const key = preferred.toLowerCase();
+    const match = counts.get(key);
+    if (match) {
+      ordered.push(match.label);
+      used.add(key);
+    }
+  }
+
+  const remaining = Array.from(counts.entries())
+    .filter(([key]) => !used.has(key))
+    .sort((a, b) => b[1].count - a[1].count || a[1].label.localeCompare(b[1].label))
+    .map(([, v]) => v.label);
+
+  return [...ordered, ...remaining].slice(0, limit);
+}
+
 export function filterShows(
   shows: ShowEntry[],
   moodFilter: MoodStampId | 'all',
-  query = ''
+  query = '',
+  genreFilter = 'all'
 ): ShowEntry[] {
   const normalized = query.trim().toLowerCase();
+  const normalizedGenre = genreFilter.trim().toLowerCase();
   return shows.filter((show) => {
     if (moodFilter !== 'all' && show.mood !== moodFilter) return false;
+    if (normalizedGenre && normalizedGenre !== 'all') {
+      const source = show.genres && show.genres.length > 0 ? show.genres : show.traits;
+      const hasGenre = source.some((g) => g.trim().toLowerCase() === normalizedGenre);
+      if (!hasGenre) return false;
+    }
     if (!normalized) return true;
     const moodMeta = MOOD_MAP[show.mood];
     const haystack = [
@@ -141,6 +199,7 @@ export function filterShows(
       show.reflection,
       moodMeta.label,
       moodMeta.jpLabel,
+      ...(show.genres ?? []),
       ...show.traits,
     ]
       .join(' ')

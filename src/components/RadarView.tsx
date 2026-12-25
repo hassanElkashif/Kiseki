@@ -1,6 +1,6 @@
 import { useMemo, useState } from 'react';
 import { motion } from 'framer-motion';
-import { Clock, Play, Plus, Radio } from 'lucide-react';
+import { CalendarPlus, Clock, Play, Plus, Radio } from 'lucide-react';
 import { MOOD_MAP } from '../data/seed';
 import type { RadarAiringRecord, RadarBucket, RadarFilter, ShowEntry } from '../types';
 import { formatIndex } from '../utils/archive';
@@ -15,6 +15,7 @@ interface RadarViewProps {
   onStepEpisode: (showId: string, delta: number) => void;
   onSelectShow: (showId: string) => void;
   onWatchNow: (show: ShowEntry) => void;
+  onExportIcs: () => void;
   recentPulseId: string | null;
 }
 
@@ -71,6 +72,7 @@ export function RadarView({
   onStepEpisode,
   onSelectShow,
   onWatchNow,
+  onExportIcs,
   recentPulseId,
 }: RadarViewProps) {
   const [filter, setFilter] = useState<RadarFilter>('all');
@@ -116,20 +118,31 @@ export function RadarView({
           </p>
         </div>
 
-        <div className="flex items-center gap-2 shrink-0">
-          <span
-            className={`h-1.5 w-1.5 rounded-full ${
-              isRefreshing ? 'bg-[#A78BFA] animate-pulse' : 'bg-[#A78BFA]/70'
-            }`}
-            aria-hidden="true"
-          />
-          <span
-            role="status"
-            aria-live="polite"
-            className="kiseki-mono text-[10px] uppercase tracking-[0.14em] text-[#9CA3AF] whitespace-nowrap"
+        <div className="flex flex-wrap items-center gap-3 shrink-0">
+          <div className="flex items-center gap-2">
+            <span
+              className={`h-1.5 w-1.5 rounded-full ${
+                isRefreshing ? 'bg-[#A78BFA] animate-pulse' : 'bg-[#A78BFA]/70'
+              }`}
+              aria-hidden="true"
+            />
+            <span
+              role="status"
+              aria-live="polite"
+              className="kiseki-mono text-[10px] uppercase tracking-[0.14em] text-[#9CA3AF] whitespace-nowrap"
+            >
+              {isRefreshing ? 'Syncing…' : formatRelativeCacheTime(lastUpdatedAt)}
+            </span>
+          </div>
+
+          <button
+            type="button"
+            onClick={onExportIcs}
+            className="inline-flex items-center gap-1.5 rounded-full border border-white/[0.12] hover:border-[#A78BFA]/45 bg-white/[0.04] hover:bg-white/[0.08] px-3 py-1.5 kiseki-mono text-[10px] uppercase tracking-[0.12em] text-[#D4D4D8] hover:text-[#F4F4F5] transition-colors cursor-pointer whitespace-nowrap"
           >
-            {isRefreshing ? 'Syncing…' : formatRelativeCacheTime(lastUpdatedAt)}
-          </span>
+            <CalendarPlus className="h-3.5 w-3.5 text-[#A78BFA]" strokeWidth={1.6} />
+            Export .ics Calendar
+          </button>
         </div>
       </div>
 
@@ -262,15 +275,15 @@ function RadarCard({
       initial={{ opacity: 0, y: 12 }}
       animate={{ opacity: 1, y: 0 }}
       transition={{ duration: 0.36, delay: Math.min(idxCap(index), 0.24), ease: EASE }}
-      className={`group relative overflow-hidden rounded-[8px] border border-white/[0.08] bg-[#101014] hover:border-white/[0.15] transition-colors flex items-stretch min-h-[138px] ${
+      className={`group relative overflow-hidden rounded-[8px] border border-white/[0.08] bg-[#101014] hover:border-white/[0.24] hover:shadow-[0_0_0_1px_rgba(167,139,250,0.16),0_12px_28px_-16px_rgba(0,0,0,0.75)] transition-[border-color,box-shadow] duration-300 ease-out flex items-stretch min-h-[138px] ${
         isPulsing ? 'kiseki-complete-pulse' : ''
       }`}
     >
       {/* Subtle hover ambient tint */}
       <div
-        className="pointer-events-none absolute inset-0 opacity-0 group-hover:opacity-100 transition-opacity duration-500"
+        className="pointer-events-none absolute inset-0 opacity-0 group-hover:opacity-100 transition-opacity duration-300 ease-out"
         style={{
-          background: `radial-gradient(circle at 12% 50%, ${accent}1F 0%, transparent 65%)`,
+          background: `radial-gradient(circle at 12% 50%, ${accent}24 0%, transparent 65%)`,
         }}
         aria-hidden="true"
       />
@@ -286,7 +299,7 @@ function RadarCard({
           show={show}
           compact
           className="h-full w-full"
-          imageClassName="group-hover:scale-[1.04] transition-transform duration-500 ease-[cubic-bezier(0.22,1,0.36,1)]"
+          imageClassName="transition-transform duration-300 ease-out group-hover:scale-[1.03]"
         />
       </button>
 
@@ -323,12 +336,12 @@ function RadarCard({
         </div>
 
         {/* Actions */}
-        <div className="flex items-center gap-1.5 pt-1">
+        <div className="flex items-center gap-1.5 pt-1 opacity-90 group-hover:opacity-100 transition-opacity duration-200 ease-out">
           <button
             type="button"
             onClick={() => onStepEpisode(show.id, 1)}
             aria-label={`Increment episode for ${show.title}`}
-            className="inline-flex items-center gap-1 rounded-[5px] bg-white/[0.08] hover:bg-[#A78BFA]/25 border border-white/[0.1] px-2.5 py-1.5 kiseki-mono text-[10px] uppercase tracking-[0.08em] text-[#F4F4F5] transition-colors cursor-pointer active:scale-95 whitespace-nowrap"
+            className="inline-flex items-center gap-1 rounded-[5px] bg-white/[0.08] hover:bg-[#A78BFA]/28 border border-white/[0.1] hover:border-[#A78BFA]/40 px-2.5 py-1.5 kiseki-mono text-[10px] uppercase tracking-[0.08em] text-[#F4F4F5] transition-all duration-200 ease-out cursor-pointer active:scale-95 whitespace-nowrap"
           >
             <Plus className="h-3 w-3" strokeWidth={2} />
             1 EP
@@ -338,7 +351,7 @@ function RadarCard({
             type="button"
             onClick={() => onWatchNow(show)}
             aria-label={`Watch now ${show.title}`}
-            className="inline-flex items-center gap-1 rounded-[5px] bg-[#F4F4F5] hover:bg-white px-2.5 py-1.5 text-[11px] font-semibold text-[#08080A] transition-colors cursor-pointer active:scale-95 whitespace-nowrap flex-1 justify-center"
+            className="inline-flex items-center gap-1 rounded-[5px] bg-[#F4F4F5] hover:bg-white hover:shadow-[0_0_16px_-4px_rgba(244,244,245,0.45)] px-2.5 py-1.5 text-[11px] font-semibold text-[#08080A] transition-all duration-200 ease-out cursor-pointer active:scale-95 whitespace-nowrap flex-1 justify-center"
           >
             <Play className="h-3 w-3 fill-current" strokeWidth={1.5} />
             Watch Now

@@ -44,6 +44,18 @@ import {
   sanitizeExternalUrl,
   saveSettings,
 } from './utils/settings';
+import { downloadBackupFile, shouldTriggerAutoBackup } from './utils/backup';
+import {
+  DISMISSED_ALERTS_STORAGE_KEY,
+  NOTIFIED_ALERTS_STORAGE_KEY,
+  computeUnreadAlerts,
+  downloadIcsFile,
+  findDueDesktopNotifications,
+  generateAiringScheduleIcs,
+  getBrowserNotificationPermission,
+  loadStringSet,
+  saveStringSet,
+} from './utils/alerts';
 import { loadArchiveState, saveArchiveState } from './utils/storage';
 import type {
   AniListAuthState,
@@ -87,6 +99,14 @@ export default function App() {
 
   const [radarCache, setRadarCache] = useState(() => loadRadarCache());
   const [isRefreshingRadar, setIsRefreshingRadar] = useState(false);
+
+  const [dismissedAlertKeys, setDismissedAlertKeys] = useState<Set<string>>(() =>
+    loadStringSet(DISMISSED_ALERTS_STORAGE_KEY)
+  );
+  const [notifiedAlertKeys, setNotifiedAlertKeys] = useState<Set<string>>(() =>
+    loadStringSet(NOTIFIED_ALERTS_STORAGE_KEY)
+  );
+  const [alertClockMs, setAlertClockMs] = useState<number>(() => Date.now());
 
   const [recentPulseId, setRecentPulseId] = useState<string | null>(null);
   const [toastMessage, setToastMessage] = useState<string | null>(null);
@@ -325,6 +345,114 @@ export default function App() {
     }
   }, [activeView, state.shows, fetchAiringForShows]);
 
+  // Persist dismissed and notified alert keys in localStorage
+  useEffect(() => {
+    saveStringSet(DISMISSED_ALERTS_STORAGE_KEY, dismissedAlertKeys);
+  }, [dismissedAlertKeys]);
+
+  useEffect(() => {
+    saveStringSet(NOTIFIED_ALERTS_STORAGE_KEY, notifiedAlertKeys);
+  }, [notifiedAlertKeys]);
+
+  // Lightweight 60s client-side tick for live release alert checks while tab is open
+  useEffect(() => {
+    const id = window.setInterval(() => {
+      setAlertClockMs(Date.now());
+    }, 60_000);
+    return () => window.clearInterval(id);
+  }, []);
+
+  const unreadAlerts = useMemo(
+    () =>
+      computeUnreadAlerts(
+        state.shows,
+        radarCache?.entries || {},
+        dismissedAlertKeys,
+        alertClockMs
+      ),
+    [state.shows, radarCache, dismissedAlertKeys, alertClockMs]
+  );
+
+  // Fire native browser desktop notifications when enabled and new episodes air
+  useEffect(() => {
+    if (!settings.desktopNotificationsEnabled) return;
+    if (getBrowserNotificationPermission() !== 'granted') return;
+
+    const due = findDueDesktopNotifications(
+      state.shows,
+      radarCache?.entries || {},
+      notifiedAlertKeys,
+      alertClockMs
+    );
+    if (due.length === 0) return;
+
+    const newlyNotified: string[] = [];
+    for (const item of due) {
+      try {
+        const epNum = String(item.episodeNumber).padStart(2, '0');
+        const notif = new Notification(item.show.title, {
+          body: `EP ${epNum} is now available`,
+          icon: item.show.imageUrl || undefined,
+          tag: item.key,
+        });
+        notif.onclick = () => {
+          window.focus();
+          setSelectedShowId(item.show.id);
+          notif.close();
+        };
+        newlyNotified.push(item.key);
+      } catch {
+        // Ignore environments where constructing Notification throws
+      }
+    }
+
+    if (newlyNotified.length > 0) {
+      setNotifiedAlertKeys((prev) => {
+        const next = new Set(prev);
+        for (const key of newlyNotified) next.add(key);
+        return next;
+      });
+    }
+  }, [
+    settings.desktopNotificationsEnabled,
+    state.shows,
+    radarCache,
+    notifiedAlertKeys,
+    alertClockMs,
+  ]);
+
+  const handleDismissAlert = useCallback((alertKey: string) => {
+    setDismissedAlertKeys((prev) => {
+      const next = new Set(prev);
+      next.add(alertKey);
+      return next;
+    });
+  }, []);
+
+  const handleMarkAllAlertsRead = useCallback(() => {
+    if (unreadAlerts.length === 0) return;
+    setDismissedAlertKeys((prev) => {
+      const next = new Set(prev);
+      for (const alert of unreadAlerts) next.add(alert.key);
+      return next;
+    });
+    flashToast('Marked all alerts read');
+  }, [unreadAlerts, flashToast]);
+
+  const handleExportIcs = useCallback(() => {
+    const { ics, eventCount } = generateAiringScheduleIcs(
+      state.shows,
+      radarCache?.entries || {},
+      Date.now()
+    );
+    if (eventCount === 0) {
+      flashToast('No upcoming episodes to export yet');
+      return;
+    }
+    downloadIcsFile(ics);
+    flashToast('Calendar exported');
+  }, [state.shows, radarCache, flashToast]);
+
   const syncShowToAniListIfLinked = useCallback(
     (show: ShowEntry) => {
       if (!aniListAuth?.token || show.kind !== 'Anime' || !show.anilistId) return;
@@ -340,6 +468,39 @@ export default function App() {
     },
     [aniListAuth, flashToast]
   );
+
+  const editsSinceBackupRef = useRef(0);
+  const lastAutoBackupAtRef = useRef<number | null>(null);
+  const [userEditTick, setUserEditTick] = useState(0);
+
+  const markUserEdit = useCallback(() => {
+    editsSinceBackupRef.current += 1;
+    setUserEditTick((prev) => prev + 1);
+  }, []);
+
+  const handleQuickExportBackup = useCallback(() => {
+    downloadBackupFile(state);
+    editsSinceBackupRef.current = 0;
+    lastAutoBackupAtRef.current = Date.now();
+    flashToast('Backup saved');
+  }, [state, flashToast]);
+
+  // Optional smart auto-backup: once after 5+ edits, or every 30 minutes of changes
+  useEffect(() => {
+    if (userEditTick === 0) return;
+    if (
+      shouldTriggerAutoBackup({
+        enabled: Boolean(settings.autoBackupEnabled),
+        editsSinceBackup: editsSinceBackupRef.current,
+        lastAutoBackupAtMs: lastAutoBackupAtRef.current,
+      })
+    ) {
+      downloadBackupFile(state);
+      editsSinceBackupRef.current = 0;
+      lastAutoBackupAtRef.current = Date.now();
+      flashToast('Auto-backup saved');
+    }
+  }, [userEditTick, state, settings.autoBackupEnabled, flashToast]);
 
   const handleStepEpisode = useCallback(
     (showId: string, delta: number) => {
@@ -384,10 +545,11 @@ export default function App() {
       }
 
       if (syncedEntry) {
+        markUserEdit();
         syncShowToAniListIfLinked(syncedEntry);
       }
     },
-    [flashToast, syncShowToAniListIfLinked]
+    [flashToast, syncShowToAniListIfLinked, markUserEdit]
   );
 
   const handleUpdateStatus = useCallback(
@@ -416,13 +578,16 @@ export default function App() {
           return next;
         }),
       }));
-      if (syncedEntry) syncShowToAniListIfLinked(syncedEntry);
+      if (syncedEntry) {
+        markUserEdit();
+        syncShowToAniListIfLinked(syncedEntry);
+      }
       if (movedIntoActive) {
         failedRadarCooldownRef.current.delete(showId);
         void fetchAiringForShows([movedIntoActive]);
       }
     },
-    [syncShowToAniListIfLinked, fetchAiringForShows]
+    [syncShowToAniListIfLinked, fetchAiringForShows, markUserEdit]
   );
 
   const handleUpdateScore = useCallback(
@@ -437,9 +602,12 @@ export default function App() {
           return next;
         }),
       }));
-      if (syncedEntry) syncShowToAniListIfLinked(syncedEntry);
+      if (syncedEntry) {
+        markUserEdit();
+        syncShowToAniListIfLinked(syncedEntry);
+      }
     },
-    [syncShowToAniListIfLinked]
+    [syncShowToAniListIfLinked, markUserEdit]
   );
 
   const handleUpdateShowMeta = useCallback(
@@ -514,24 +682,32 @@ export default function App() {
     [settings, flashToast]
   );
 
-  const handleCycleMood = useCallback((showId: string) => {
-    setState((prev) => ({
-      ...prev,
-      shows: prev.shows.map((show) => {
-        if (show.id !== showId) return show;
-        const currIdx = MOOD_STAMPS.findIndex((m) => m.id === show.mood);
-        const nextMood = MOOD_STAMPS[(currIdx + 1) % MOOD_STAMPS.length].id;
-        return { ...show, mood: nextMood };
-      }),
-    }));
-  }, []);
+  const handleCycleMood = useCallback(
+    (showId: string) => {
+      setState((prev) => ({
+        ...prev,
+        shows: prev.shows.map((show) => {
+          if (show.id !== showId) return show;
+          const currIdx = MOOD_STAMPS.findIndex((m) => m.id === show.mood);
+          const nextMood = MOOD_STAMPS[(currIdx + 1) % MOOD_STAMPS.length].id;
+          return { ...show, mood: nextMood };
+        }),
+      }));
+      markUserEdit();
+    },
+    [markUserEdit]
+  );
 
-  const handleUpdateMood = useCallback((showId: string, mood: MoodStampId) => {
-    setState((prev) => ({
-      ...prev,
-      shows: prev.shows.map((show) => (show.id === showId ? { ...show, mood } : show)),
-    }));
-  }, []);
+  const handleUpdateMood = useCallback(
+    (showId: string, mood: MoodStampId) => {
+      setState((prev) => ({
+        ...prev,
+        shows: prev.shows.map((show) => (show.id === showId ? { ...show, mood } : show)),
+      }));
+      markUserEdit();
+    },
+    [markUserEdit]
+  );
 
   const handleUpdateReflection = useCallback(
     (showId: string, quote: string, reflection: string) => {
@@ -541,8 +717,9 @@ export default function App() {
           show.id === showId ? { ...show, quote, reflection } : show
         ),
       }));
+      markUserEdit();
     },
-    []
+    [markUserEdit]
   );
 
   const handleCreateShow = useCallback(
@@ -564,6 +741,7 @@ export default function App() {
       if (alreadyExists) {
         flashToast(`Already in archive · ${entry.title}`);
       } else {
+        markUserEdit();
         flashToast(`Pinned · ${entry.title}`);
         setActiveView('board');
         if (entry.status === 'watching' || entry.status === 'planned') {
@@ -572,7 +750,7 @@ export default function App() {
         }
       }
     },
-    [flashToast, fetchAiringForShows]
+    [flashToast, fetchAiringForShows, markUserEdit]
   );
 
   const handleImportCsvRows = useCallback(
@@ -615,9 +793,10 @@ export default function App() {
         };
       });
 
+      markUserEdit();
       flashToast(`Imported ${rows.length} entries into archive`);
     },
-    [flashToast]
+    [flashToast, markUserEdit]
   );
 
   const handleApplyBackupState = useCallback(
@@ -657,6 +836,7 @@ export default function App() {
       if (staleOrMissing.length > 0) {
         void fetchAiringForShows(staleOrMissing);
       }
+      markUserEdit();
       return {
         added: result.added,
         updated: result.updated,
@@ -664,7 +844,7 @@ export default function App() {
         sampleTitles: result.sampleTitles,
       };
     },
-    [flashToast, state, fetchAiringForShows]
+    [flashToast, state, fetchAiringForShows, markUserEdit]
   );
 
   const handleDeleteShow = useCallback(
@@ -699,9 +879,10 @@ export default function App() {
       }
       failedRadarCooldownRef.current.delete(showId);
       setSelectedShowId(null);
+      markUserEdit();
       flashToast('Removed from archive');
     },
-    [flashToast]
+    [flashToast, markUserEdit]
   );
 
   const selectedShow = useMemo(
@@ -761,8 +942,15 @@ export default function App() {
           onOpenGacha={() => setIsGachaOpen(true)}
           onOpenPin={() => setIsPinOpen(true)}
           onOpenSearch={() => setIsSearchOpen(true)}
+          onExportBackup={handleQuickExportBackup}
           onOpenSettings={() => setIsSettingsOpen(true)}
           aniListUserName={aniListAuth?.user?.name || null}
+          alerts={unreadAlerts}
+          onStepEpisode={handleStepEpisode}
+          onWatchNow={handleRadarWatchNow}
+          onSelectShow={setSelectedShowId}
+          onDismissAlert={handleDismissAlert}
+          onMarkAllAlertsRead={handleMarkAllAlertsRead}
         />
 
         {/* Main Workspace Views */}
@@ -825,6 +1013,7 @@ export default function App() {
                   onStepEpisode={handleStepEpisode}
                   onSelectShow={setSelectedShowId}
                   onWatchNow={handleRadarWatchNow}
+                  onExportIcs={handleExportIcs}
                   recentPulseId={recentPulseId}
                 />
               </motion.div>
@@ -962,6 +1151,8 @@ export default function App() {
                 flashToast('Settings saved');
               }}
               onDisconnectAniList={handleDisconnectAniList}
+              onExportIcs={handleExportIcs}
+              onNotify={flashToast}
               onClose={() => setIsSettingsOpen(false)}
             />
           )}

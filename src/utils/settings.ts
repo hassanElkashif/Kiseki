@@ -23,6 +23,8 @@ export const DEFAULT_SETTINGS: KisekiSettings = {
   customUrlTemplate: '',
   streamingRegion: 'US',
   anilistClientId: '',
+  autoBackupEnabled: false,
+  desktopNotificationsEnabled: false,
 };
 
 const VALID_DEFAULT_ACTIONS = new Set<KisekiSettings['defaultWatchAction']>([
@@ -57,6 +59,8 @@ export function loadSettings(): KisekiSettings {
         typeof parsed.anilistClientId === 'string'
           ? parsed.anilistClientId.trim()
           : '',
+      autoBackupEnabled: Boolean(parsed.autoBackupEnabled),
+      desktopNotificationsEnabled: Boolean(parsed.desktopNotificationsEnabled),
     };
   } catch {
     return DEFAULT_SETTINGS;

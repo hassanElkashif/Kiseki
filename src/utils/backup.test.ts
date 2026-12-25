@@ -3,17 +3,71 @@ import assert from 'node:assert/strict';
 import { INITIAL_STATE } from '../data/seed';
 import type { AppState, ShowEntry } from '../types';
 import {
+  AUTO_BACKUP_EDIT_THRESHOLD,
+  AUTO_BACKUP_INTERVAL_MS,
   BACKUP_FORMAT_VERSION,
   createBackupPayload,
   getBackupFilename,
   mergeBackupState,
   parseAndValidateBackupJson,
   replaceBackupState,
+  shouldTriggerAutoBackup,
 } from './backup';
 
-test('getBackupFilename formats timestamped filename YYYY-MM-DD', () => {
-  const date = new Date(2026, 11, 24);
-  assert.equal(getBackupFilename(date), 'kiseki-backup-2026-12-24.json');
+test('getBackupFilename formats timestamped filename YYYY-MM-DD-HHmm', () => {
+  const date = new Date(2026, 11, 24, 9, 5);
+  assert.equal(getBackupFilename(date), 'kiseki-backup-2026-12-24-0905.json');
+});
+
+test('shouldTriggerAutoBackup triggers after 5+ edits or every 30 minutes when enabled', () => {
+  const now = 1_700_000_000_000;
+  assert.equal(
+    shouldTriggerAutoBackup({
+      enabled: false,
+      editsSinceBackup: 10,
+      lastAutoBackupAtMs: null,
+      nowMs: now,
+    }),
+    false
+  );
+  assert.equal(
+    shouldTriggerAutoBackup({
+      enabled: true,
+      editsSinceBackup: AUTO_BACKUP_EDIT_THRESHOLD - 1,
+      lastAutoBackupAtMs: null,
+      nowMs: now,
+    }),
+    false
+  );
+  assert.equal(
+    shouldTriggerAutoBackup({
+      enabled: true,
+      editsSinceBackup: AUTO_BACKUP_EDIT_THRESHOLD,
+      lastAutoBackupAtMs: null,
+      nowMs: now,
+    }),
+    true
+  );
+  // Anti-spam: won't re-trigger right after a session backup
+  assert.equal(
+    shouldTriggerAutoBackup({
+      enabled: true,
+      editsSinceBackup: 6,
+      lastAutoBackupAtMs: now - 60_000,
+      nowMs: now,
+    }),
+    false
+  );
+  // Re-triggers after 30 minutes when new edits exist
+  assert.equal(
+    shouldTriggerAutoBackup({
+      enabled: true,
+      editsSinceBackup: 1,
+      lastAutoBackupAtMs: now - AUTO_BACKUP_INTERVAL_MS,
+      nowMs: now,
+    }),
+    true
+  );
 });
 
 test('createBackupPayload wraps full AppState with metadata', () => {

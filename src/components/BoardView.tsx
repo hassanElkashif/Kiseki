@@ -3,7 +3,12 @@ import { motion, useScroll, useTransform } from 'framer-motion';
 import { ArrowUpRight, Plus, RotateCw } from 'lucide-react';
 import { MOOD_MAP, MOOD_STAMPS } from '../data/seed';
 import type { MoodStampId, ShowEntry } from '../types';
-import { filterShows, formatEpisodeReadout, formatIndex } from '../utils/archive';
+import {
+  extractAvailableGenres,
+  filterShows,
+  formatEpisodeReadout,
+  formatIndex,
+} from '../utils/archive';
 import { ArtworkFrame } from './ArtworkFrame';
 
 interface BoardViewProps {
@@ -121,7 +126,7 @@ function ParallaxArtworkCard({
       }}
       onMouseEnter={onHoverStart}
       onMouseLeave={onHoverEnd}
-      className={`group relative overflow-hidden bg-[#101014] border border-white/[0.06] hover:border-white/[0.16] transition-colors duration-500 ${radiusClass} ${spanClass} ${
+      className={`group relative overflow-hidden bg-[#101014] border border-white/[0.07] hover:border-white/[0.24] hover:shadow-[0_0_0_1px_rgba(167,139,250,0.18),0_18px_38px_-18px_rgba(0,0,0,0.78)] transition-[border-color,box-shadow] duration-300 ease-out ${radiusClass} ${spanClass} ${
         isPulsing ? 'kiseki-complete-pulse' : ''
       }`}
     >
@@ -140,13 +145,13 @@ function ParallaxArtworkCard({
             show={show}
             preferBanner={preferBanner}
             className="h-full w-full"
-            imageClassName="transition-transform duration-700 ease-[cubic-bezier(0.22,1,0.36,1)] group-hover:scale-[1.04]"
+            imageClassName="transition-transform duration-300 ease-out group-hover:scale-[1.03]"
           />
         </motion.div>
 
         {/* Whisper-thin ambient color glow only on hover */}
         <div
-          className="absolute inset-0 pointer-events-none opacity-0 group-hover:opacity-100 transition-opacity duration-500 z-10"
+          className="absolute inset-0 pointer-events-none opacity-0 group-hover:opacity-100 transition-opacity duration-300 ease-out z-10"
           style={{
             background: `radial-gradient(ellipse 80% 60% at 50% 95%, ${glowAccent}35 0%, transparent 65%)`,
           }}
@@ -155,12 +160,12 @@ function ParallaxArtworkCard({
 
         {/* Quiet artwork at rest; rich dark gradient scrim fades in smoothly on hover/focus */}
         <div
-          className="absolute inset-0 pointer-events-none opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 transition-opacity duration-400 ease-[cubic-bezier(0.22,1,0.36,1)] bg-gradient-to-t from-[#08080A]/92 via-[#08080A]/26 to-[#08080A]/62 z-10"
+          className="absolute inset-0 pointer-events-none opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 transition-opacity duration-300 ease-out bg-gradient-to-t from-[#08080A]/92 via-[#08080A]/26 to-[#08080A]/62 z-10"
           aria-hidden="true"
         />
 
         {/* Top corner index & native title — hidden at rest so gallery breathes */}
-        <div className="absolute top-3.5 inset-x-4 flex items-center justify-between gap-2 z-20 opacity-0 -translate-y-1 group-hover:opacity-100 group-hover:translate-y-0 group-focus-within:opacity-100 group-focus-within:translate-y-0 transition-all duration-300 ease-[cubic-bezier(0.22,1,0.36,1)]">
+        <div className="absolute top-3.5 inset-x-4 flex items-center justify-between gap-2 z-20 opacity-0 -translate-y-1 group-hover:opacity-100 group-hover:translate-y-0 group-focus-within:opacity-100 group-focus-within:translate-y-0 transition-all duration-300 ease-out">
           <span className="kiseki-mono text-[10px] tracking-[0.22em] uppercase text-[#F4F4F5]/90">
             {formatIndex(show.index)}
           </span>
@@ -170,7 +175,7 @@ function ParallaxArtworkCard({
         </div>
 
         {/* Bottom title + metadata — slides up smoothly on hover */}
-        <div className="absolute bottom-14 inset-x-4 z-20 opacity-0 translate-y-2 group-hover:opacity-100 group-hover:translate-y-0 group-focus-within:opacity-100 group-focus-within:translate-y-0 transition-all duration-300 ease-[cubic-bezier(0.22,1,0.36,1)]">
+        <div className="absolute bottom-14 inset-x-4 z-20 opacity-0 translate-y-1.5 group-hover:opacity-100 group-hover:translate-y-0 group-focus-within:opacity-100 group-focus-within:translate-y-0 transition-all duration-300 ease-out">
           <h2 className="text-[16px] sm:text-[18px] font-semibold tracking-[-0.02em] text-[#F4F4F5] truncate drop-shadow-[0_2px_12px_rgba(0,0,0,0.85)]">
             {show.title}
           </h2>
@@ -184,13 +189,13 @@ function ParallaxArtworkCard({
 
       {/* Hover/Focus Frosted Glass Floating Action Bar */}
       <div
-        className={`absolute bottom-2.5 inset-x-2.5 z-30 transition-all duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] ${
+        className={`absolute bottom-2.5 inset-x-2.5 z-30 transition-all duration-300 ease-out ${
           isHovered
             ? 'opacity-100 translate-y-0 pointer-events-auto'
-            : 'opacity-0 translate-y-2 pointer-events-none group-focus-within:opacity-100 group-focus-within:translate-y-0 group-focus-within:pointer-events-auto'
+            : 'opacity-0 translate-y-1.5 pointer-events-none group-focus-within:opacity-100 group-focus-within:translate-y-0 group-focus-within:pointer-events-auto'
         }`}
       >
-        <div className="kiseki-glass rounded-[6px] border border-white/[0.12] border-t-white/[0.22] shadow-[inset_0_1px_0_rgba(255,255,255,0.18)] px-2 py-1.5 flex items-center justify-between gap-1.5">
+        <div className="kiseki-glass rounded-[6px] border border-white/[0.14] border-t-white/[0.24] shadow-[inset_0_1px_0_rgba(255,255,255,0.18)] px-2 py-1.5 flex items-center justify-between gap-1.5">
           <button
             type="button"
             disabled={isComplete}
@@ -199,10 +204,10 @@ function ParallaxArtworkCard({
               onStepEpisode(show.id, 1);
             }}
             aria-label={`Add one episode to ${show.title}`}
-            className={`inline-flex items-center gap-1 rounded-[4px] px-2.5 py-1 text-[10.5px] kiseki-mono uppercase tracking-[0.08em] transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+            className={`inline-flex items-center gap-1 rounded-[4px] px-2.5 py-1 text-[10.5px] kiseki-mono uppercase tracking-[0.08em] transition-all duration-200 ease-out whitespace-nowrap shrink-0 cursor-pointer ${
               isComplete
                 ? 'text-[#A78BFA]/85 cursor-default'
-                : 'bg-white/[0.12] hover:bg-[#A78BFA]/30 text-[#F4F4F5]'
+                : 'bg-white/[0.12] hover:bg-[#A78BFA]/30 hover:border-[#A78BFA]/40 text-[#F4F4F5] active:scale-95'
             }`}
           >
             {!isComplete && <Plus className="h-3 w-3" strokeWidth={1.75} />}
@@ -256,15 +261,21 @@ export function BoardView({
   recentPulseId,
 }: BoardViewProps) {
   const [hoveredId, setHoveredId] = useState<string | null>(null);
+  const [activeGenre, setActiveGenre] = useState<string>('all');
 
-  const visibleShows = useMemo(
-    () => filterShows(shows, activeMood),
-    [shows, activeMood]
+  const availableGenres = useMemo(
+    () => extractAvailableGenres(shows, 10),
+    [shows]
   );
 
-  // Compose an asymmetric museum-grade editorial rhythm when viewing All Moods
+  const visibleShows = useMemo(
+    () => filterShows(shows, activeMood, '', activeGenre),
+    [shows, activeMood, activeGenre]
+  );
+
+  // Compose an asymmetric museum-grade editorial rhythm when viewing All Moods & All Genres
   const slots: EditorialSlot[] = useMemo(() => {
-    if (activeMood !== 'all') {
+    if (activeMood !== 'all' || activeGenre !== 'all') {
       return visibleShows.map((show, idx) => {
         const isWide = show.format === 'still' || idx % 5 === 2;
         return {
@@ -319,7 +330,7 @@ export function BoardView({
     });
 
     return out;
-  }, [visibleShows, activeMood]);
+  }, [visibleShows, activeMood, activeGenre]);
 
   return (
     <section
@@ -373,10 +384,10 @@ export function BoardView({
                 type="button"
                 aria-pressed={isSelected}
                 onClick={() => onChangeMood(mood.id)}
-                className={`flex items-center gap-2 px-3.5 py-1.5 rounded-full text-[11.5px] font-medium transition-all whitespace-nowrap shrink-0 cursor-pointer border focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[#A78BFA]/70 ${
+                className={`flex items-center gap-2 px-3.5 py-1.5 rounded-full text-[11.5px] font-medium transition-all duration-200 ease-out whitespace-nowrap shrink-0 cursor-pointer border focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[#A78BFA]/70 ${
                   isSelected
                     ? 'bg-[#17171D] text-[#F4F4F5] border-white/[0.24]'
-                    : 'bg-[#101014]/80 text-[#9CA3AF] border-white/[0.08] hover:text-[#F4F4F5] hover:border-white/[0.16]'
+                    : 'bg-[#101014]/80 text-[#9CA3AF] border-white/[0.08] hover:text-[#F4F4F5] hover:border-white/[0.2]'
                 }`}
               >
                 <span
@@ -392,6 +403,49 @@ export function BoardView({
             );
           })}
         </div>
+
+        {/* Compact Scrollable Genre Quick-Filter Strip */}
+        {availableGenres.length > 0 && (
+          <div
+            role="group"
+            aria-label="Filter by genre"
+            className="flex items-center gap-1.5 overflow-x-auto pb-1 no-scrollbar -mt-2"
+          >
+            <span className="kiseki-mono text-[9.5px] uppercase tracking-[0.18em] text-[#71717A] mr-1 shrink-0">
+              Genre
+            </span>
+            <button
+              type="button"
+              aria-pressed={activeGenre === 'all'}
+              onClick={() => setActiveGenre('all')}
+              className={`px-2.5 py-1 rounded-full kiseki-mono text-[10px] uppercase tracking-[0.1em] transition-all duration-200 ease-out whitespace-nowrap shrink-0 cursor-pointer border focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[#A78BFA]/70 ${
+                activeGenre === 'all'
+                  ? 'bg-white/[0.12] text-[#F4F4F5] border-white/[0.24]'
+                  : 'bg-transparent text-[#9CA3AF] border-white/[0.07] hover:text-[#F4F4F5] hover:border-white/[0.18]'
+              }`}
+            >
+              All
+            </button>
+            {availableGenres.map((genre) => {
+              const isSelected = activeGenre.toLowerCase() === genre.toLowerCase();
+              return (
+                <button
+                  key={genre}
+                  type="button"
+                  aria-pressed={isSelected}
+                  onClick={() => setActiveGenre(isSelected ? 'all' : genre)}
+                  className={`px-2.5 py-1 rounded-full kiseki-mono text-[10px] uppercase tracking-[0.1em] transition-all duration-200 ease-out whitespace-nowrap shrink-0 cursor-pointer border focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[#A78BFA]/70 ${
+                    isSelected
+                      ? 'bg-[#A78BFA]/20 text-[#F4F4F5] border-[#A78BFA]/45'
+                      : 'bg-transparent text-[#9CA3AF] border-white/[0.07] hover:text-[#F4F4F5] hover:border-white/[0.18]'
+                  }`}
+                >
+                  {genre}
+                </button>
+              );
+            })}
+          </div>
+        )}
       </div>
 
       {/* Empty state */}
@@ -401,24 +455,40 @@ export function BoardView({
             Empty Plate · 00
           </p>
           <p className="kiseki-serif italic text-3xl text-[#F4F4F5]">
-            No entries stamped with this mood yet.
+            {activeGenre !== 'all'
+              ? `No ${activeGenre} plates match this mood.`
+              : 'No entries stamped with this mood yet.'}
           </p>
-          <button
-            type="button"
-            onClick={onOpenPin}
-            className="mt-2 inline-flex items-center gap-2 rounded-full bg-white/[0.08] hover:bg-white/[0.14] border border-white/[0.1] px-5 py-2.5 text-[12px] font-medium text-[#F4F4F5] transition-colors cursor-pointer"
-          >
-            <Plus className="h-3.5 w-3.5" strokeWidth={1.5} />
-            Pin a Show or Note
-          </button>
+          <div className="flex flex-wrap items-center justify-center gap-2 mt-2">
+            {(activeMood !== 'all' || activeGenre !== 'all') && (
+              <button
+                type="button"
+                onClick={() => {
+                  onChangeMood('all');
+                  setActiveGenre('all');
+                }}
+                className="inline-flex items-center gap-2 rounded-full bg-white/[0.08] hover:bg-white/[0.14] border border-white/[0.12] px-5 py-2.5 text-[12px] font-medium text-[#F4F4F5] transition-all duration-200 ease-out cursor-pointer"
+              >
+                Reset Filters
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={onOpenPin}
+              className="inline-flex items-center gap-2 rounded-full bg-white/[0.08] hover:bg-white/[0.14] border border-white/[0.1] px-5 py-2.5 text-[12px] font-medium text-[#F4F4F5] transition-all duration-200 ease-out cursor-pointer"
+            >
+              <Plus className="h-3.5 w-3.5" strokeWidth={1.5} />
+              Pin a Show or Note
+            </button>
+          </div>
         </div>
       ) : (
         /* Asymmetric 12-Column Editorial Masonry Wall */
         <motion.div
-          key={activeMood}
+          key={`${activeMood}-${activeGenre}`}
           initial={{ opacity: 0, y: 12 }}
           animate={{ opacity: 1, y: 0 }}
-          transition={{ duration: 0.42, ease: UNIFIED_EASE }}
+          transition={{ duration: 0.36, ease: UNIFIED_EASE }}
           className="grid grid-cols-1 md:grid-cols-12 gap-4 sm:gap-4 grid-flow-dense"
         >
           {slots.map((slot, idx) => {
@@ -445,7 +515,7 @@ export function BoardView({
                       onChangeMood(m.mood);
                     }
                   }}
-                  className={`group relative overflow-hidden border border-white/[0.08] hover:border-white/[0.18] p-6 sm:p-7 flex flex-col justify-between text-left cursor-pointer transition-colors duration-500 ${m.radiusClass} ${m.spanClass}`}
+                  className={`group relative overflow-hidden border border-white/[0.08] hover:border-white/[0.24] hover:shadow-[0_0_0_1px_rgba(167,139,250,0.16)] p-6 sm:p-7 flex flex-col justify-between text-left cursor-pointer transition-[border-color,box-shadow] duration-300 ease-out ${m.radiusClass} ${m.spanClass}`}
                   style={{
                     backgroundColor: '#0E0E13',
                     backgroundImage: `radial-gradient(ellipse 95% 85% at 100% 100%, ${moodMeta.accentHex}1F 0%, transparent 62%), radial-gradient(ellipse 70% 60% at 0% 0%, ${moodMeta.accentHex}10 0%, transparent 58%)`,

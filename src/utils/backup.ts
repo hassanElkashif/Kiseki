@@ -41,11 +41,30 @@ const VALID_STATUSES = new Set<WatchStatus>([
   'dropped',
 ]);
 
+export const AUTO_BACKUP_EDIT_THRESHOLD = 5;
+export const AUTO_BACKUP_INTERVAL_MS = 30 * 60 * 1000; // 30 minutes
+
 export function getBackupFilename(now = new Date()): string {
   const year = now.getFullYear();
   const month = String(now.getMonth() + 1).padStart(2, '0');
   const day = String(now.getDate()).padStart(2, '0');
-  return `kiseki-backup-${year}-${month}-${day}.json`;
+  const hours = String(now.getHours()).padStart(2, '0');
+  const minutes = String(now.getMinutes()).padStart(2, '0');
+  return `kiseki-backup-${year}-${month}-${day}-${hours}${minutes}.json`;
+}
+
+export function shouldTriggerAutoBackup(params: {
+  enabled: boolean;
+  editsSinceBackup: number;
+  lastAutoBackupAtMs: number | null;
+  nowMs?: number;
+}): boolean {
+  if (!params.enabled || params.editsSinceBackup <= 0) return false;
+  if (params.lastAutoBackupAtMs !== null) {
+    const elapsed = (params.nowMs ?? Date.now()) - params.lastAutoBackupAtMs;
+    return elapsed >= AUTO_BACKUP_INTERVAL_MS;
+  }
+  return params.editsSinceBackup >= AUTO_BACKUP_EDIT_THRESHOLD;
 }
 
 export function createBackupPayload(state: AppState, now = new Date()): KisekiBackupPayload {
