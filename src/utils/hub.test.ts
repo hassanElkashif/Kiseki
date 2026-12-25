@@ -232,62 +232,111 @@ test('radar helpers check 6h TTL, format countdowns, and group into Today/Week/U
   assert.equal(dramasOnly.today.length, 0);
   assert.equal(dramasOnly.week.length, 1);
 
-  // Exclude finished Backlog shows while keeping ongoing Backlog and actively watching shows
-  const mixedRecords: Record<string, RadarAiringRecord> = {
-    'chainsaw-man': {
-      showId: 'chainsaw-man', // status: planned (Backlog)
-      source: 'anilist',
-      status: 'FINISHED',
-      lastAiredEpisodeNumber: 12,
-      fetchedAt: now,
-    },
-    'secret-love-affair': {
-      showId: 'secret-love-affair', // status: planned (Backlog)
+  // Strict exclusions for "Recently Aired (Unwatched)":
+  const dayMs = 24 * 60 * 60 * 1000;
+  const strictShows = [
+    // Watching + FINISHED + aired 10 days ago => INCLUDED in behind
+    { ...INITIAL_SHOWS[0], id: 'watch-recent-fin', status: 'watching' as const, episodesWatched: 10, totalEpisodes: 12 },
+    // Watching + FINISHED + aired 45 days ago => EXCLUDED from behind
+    { ...INITIAL_SHOWS[0], id: 'watch-old-fin', status: 'watching' as const, episodesWatched: 10, totalEpisodes: 74 },
+    // Watching + RELEASING + behind => INCLUDED in behind
+    { ...INITIAL_SHOWS[0], id: 'watch-ongoing', status: 'watching' as const, episodesWatched: 3, totalEpisodes: 12 },
+    // Backlog/Planning + RELEASING + upcoming => EXCLUDED from behind, INCLUDED in week
+    { ...INITIAL_SHOWS[0], id: 'backlog-ongoing', status: 'planned' as const, episodesWatched: 0, totalEpisodes: 12 },
+    // Backlog/Planning + FINISHED => EXCLUDED everywhere
+    { ...INITIAL_SHOWS[0], id: 'backlog-fin', status: 'planned' as const, episodesWatched: 0, totalEpisodes: 12 },
+    // Completed / Dropped / Paused => EXCLUDED everywhere
+    { ...INITIAL_SHOWS[0], id: 'user-done', status: 'completed' as const, episodesWatched: 12, totalEpisodes: 12 },
+    { ...INITIAL_SHOWS[0], id: 'user-dropped', status: 'dropped' as const, episodesWatched: 2, totalEpisodes: 12 },
+    { ...INITIAL_SHOWS[0], id: 'user-paused', status: 'paused' as const, episodesWatched: 2, totalEpisodes: 12 },
+  ];
+  const strictRecords: Record<string, RadarAiringRecord> = {
+    'watch-recent-fin': {
+      showId: 'watch-recent-fin',
       source: 'tmdb',
       status: 'Ended',
-      lastAiredEpisodeNumber: 16,
+      lastAiredEpisodeNumber: 12,
+      lastAiredAtMs: now - 10 * dayMs,
       fetchedAt: now,
     },
-    monster: {
-      showId: 'monster', // status: watching
+    'watch-old-fin': {
+      showId: 'watch-old-fin',
       source: 'anilist',
       status: 'FINISHED',
       lastAiredEpisodeNumber: 74,
+      lastAiredAtMs: now - 45 * dayMs,
+      fetchedAt: now,
+    },
+    'watch-ongoing': {
+      showId: 'watch-ongoing',
+      source: 'anilist',
+      status: 'RELEASING',
+      lastAiredEpisodeNumber: 5,
+      fetchedAt: now,
+    },
+    'backlog-ongoing': {
+      showId: 'backlog-ongoing',
+      source: 'tmdb',
+      status: 'Returning Series',
+      lastAiredEpisodeNumber: 4,
+      nextEpisodeNumber: 5,
+      nextAiringAtMs: now + 3 * dayMs,
+      nextAirDateOnly: true,
+      fetchedAt: now,
+    },
+    'backlog-fin': {
+      showId: 'backlog-fin',
+      source: 'anilist',
+      status: 'FINISHED',
+      lastAiredEpisodeNumber: 12,
+      lastAiredAtMs: now - 5 * dayMs,
+      fetchedAt: now,
+    },
+    'user-done': {
+      showId: 'user-done',
+      source: 'anilist',
+      status: 'RELEASING',
+      lastAiredEpisodeNumber: 12,
+      nextEpisodeNumber: 13,
+      nextAiringAtMs: now + 2 * dayMs,
+      fetchedAt: now,
+    },
+    'user-dropped': {
+      showId: 'user-dropped',
+      source: 'anilist',
+      status: 'RELEASING',
+      lastAiredEpisodeNumber: 8,
+      nextEpisodeNumber: 9,
+      nextAiringAtMs: now + 2 * dayMs,
+      fetchedAt: now,
+    },
+    'user-paused': {
+      showId: 'user-paused',
+      source: 'tmdb',
+      status: 'Returning Series',
+      lastAiredEpisodeNumber: 8,
+      nextEpisodeNumber: 9,
+      nextAiringAtMs: now + 2 * dayMs,
       fetchedAt: now,
     },
   };
-  const mixedShows = INITIAL_SHOWS.map((s) =>
-    s.id === 'secret-love-affair' ? { ...s, status: 'planned' as const } : s
-  );
-  const mixedAll = classifyRadarItems(mixedShows, mixedRecords, now, 'all');
-  assert.deepEqual(
-    mixedAll.behind.map((item) => item.show.id),
-    ['monster']
-  );
-  const mixedBehind = classifyRadarItems(mixedShows, mixedRecords, now, 'behind');
-  assert.deepEqual(
-    mixedBehind.behind.map((item) => item.show.id),
-    ['monster']
-  );
 
-  // Ongoing Backlog show IS included in Recently Aired (Unwatched)
-  const ongoingBacklog = classifyRadarItems(
-    mixedShows,
-    {
-      'chainsaw-man': {
-        showId: 'chainsaw-man',
-        source: 'anilist',
-        status: 'RELEASING',
-        lastAiredEpisodeNumber: 5,
-        fetchedAt: now,
-      },
-    },
-    now,
-    'behind'
+  const strictAll = classifyRadarItems(strictShows, strictRecords, now, 'all');
+  assert.deepEqual(
+    strictAll.behind.map((item) => item.show.id).sort(),
+    ['watch-ongoing', 'watch-recent-fin']
   );
   assert.deepEqual(
-    ongoingBacklog.behind.map((item) => item.show.id),
-    ['chainsaw-man']
+    strictAll.week.map((item) => item.show.id),
+    ['backlog-ongoing']
+  );
+  assert.equal(strictAll.today.length, 0);
+  assert.equal(strictAll.upcoming.length, 0);
+
+  const strictBehind = classifyRadarItems(strictShows, strictRecords, now, 'behind');
+  assert.deepEqual(
+    strictBehind.behind.map((item) => item.show.id).sort(),
+    ['watch-ongoing', 'watch-recent-fin']
   );
 
   // Per-entry freshness & automatic refresh selection

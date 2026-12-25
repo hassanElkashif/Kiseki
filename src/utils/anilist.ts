@@ -892,6 +892,11 @@ export interface AniListAiringResponse {
   id: number;
   status: string | null;
   episodes: number | null;
+  endDate?: {
+    year: number | null;
+    month: number | null;
+    day: number | null;
+  } | null;
   nextAiringEpisode: {
     airingAt: number;
     timeUntilAiring: number;
@@ -910,6 +915,11 @@ const AIRING_BATCH_QUERY = `
         id
         status
         episodes
+        endDate {
+          year
+          month
+          day
+        }
         nextAiringEpisode {
           airingAt
           timeUntilAiring

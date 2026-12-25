@@ -1,7 +1,8 @@
 import type { RadarAiringRecord, RadarBucket, RadarFilter, ShowEntry } from '../types';
 
-export const RADAR_CACHE_KEY = 'kiseki_airing_radar_v1';
+export const RADAR_CACHE_KEY = 'kiseki_airing_radar_v2';
 export const RADAR_CACHE_TTL_MS = 6 * 60 * 60 * 1000; // 6 hours
+export const RECENTLY_AIRED_WINDOW_MS = 30 * 24 * 60 * 60 * 1000; // 30 days
 
 export interface RadarCacheMap {
   updatedAt: number;
@@ -84,6 +85,14 @@ export function parseTmdbAirDateToMs(dateStr?: string | null): number | undefine
   return Number.isFinite(ms) ? ms : undefined;
 }
 
+export function parseAniListFuzzyDateToMs(
+  date?: { year: number | null; month: number | null; day: number | null } | null
+): number | undefined {
+  if (!date || !date.year || !date.month || !date.day) return undefined;
+  const ms = new Date(date.year, date.month - 1, date.day, 18, 0, 0, 0).getTime();
+  return Number.isFinite(ms) ? ms : undefined;
+}
+
 export function formatRadarCountdown(
   airingAtMs: number | undefined,
   nowMs = Date.now(),
@@ -160,10 +169,33 @@ export function isShowBehind(
   };
 }
 
+export function isFinishedAiringStatus(status?: string | null): boolean {
+  if (!status) return false;
+  const normalized = status.trim().toUpperCase();
+  return (
+    normalized === 'FINISHED' ||
+    normalized === 'ENDED' ||
+    normalized === 'CANCELED' ||
+    normalized === 'CANCELLED'
+  );
+}
+
+export function hasAiredRecently(
+  lastAiredAtMs: number | undefined | null,
+  nowMs = Date.now(),
+  windowMs = RECENTLY_AIRED_WINDOW_MS
+): boolean {
+  if (typeof lastAiredAtMs !== 'number' || !Number.isFinite(lastAiredAtMs)) return false;
+  const ageMs = nowMs - lastAiredAtMs;
+  // Allow up to 24h timezone skew forward
+  return ageMs >= -24 * 60 * 60 * 1000 && ageMs <= windowMs;
+}
+
 export function isOngoingAiringStatus(
   record: Pick<RadarAiringRecord, 'status' | 'nextAiringAtMs'>,
   nowMs = Date.now()
 ): boolean {
+  if (isFinishedAiringStatus(record.status)) return false;
   if (record.nextAiringAtMs && record.nextAiringAtMs > nowMs) return true;
   if (!record.status) return false;
   const normalized = record.status.trim().toUpperCase();
@@ -188,6 +220,7 @@ export function classifyRadarItems(
   };
 
   const dayMs = 24 * 60 * 60 * 1000;
+  // Strictly exclude Completed, Dropped, and Paused shows from Radar entirely
   const eligible = shows.filter(
     (s) => s.status === 'watching' || s.status === 'planned'
   );
@@ -199,15 +232,23 @@ export function classifyRadarItems(
     const record = entries[show.id];
     if (!record) continue;
 
+    const finished = isFinishedAiringStatus(record.status);
+    const stillAiring = isOngoingAiringStatus(record, nowMs);
+    const airedWithin30Days = hasAiredRecently(record.lastAiredAtMs, nowMs);
     const { isBehind, behindBy, latestAired } = isShowBehind(show, record);
-    // Exclude Backlog (planned) / finished shows from "Recently Aired (Unwatched)"
-    // unless the show is currently ongoing or actively being watched.
+
+    // "Recently Aired (Unwatched)" strictly requires:
+    // - user status is Watching (never Backlog/Planning/Completed/Dropped/Paused)
+    // - has unwatched aired episodes
+    // - if finished/ended/canceled: last episode must have aired within the past 30 days
+    // - otherwise: still airing OR last episode aired within the past 30 days
     const eligibleForBehind =
-      isBehind && (show.status === 'watching' || isOngoingAiringStatus(record, nowMs));
+      show.status === 'watching' &&
+      isBehind &&
+      (finished ? airedWithin30Days : stillAiring || airedWithin30Days);
 
     if (filter === 'behind' && !eligibleForBehind) continue;
 
-    // Prioritize "Recently Aired (Unwatched)" if show is behind
     if (
       eligibleForBehind &&
       (filter === 'behind' || !record.nextAiringAtMs || record.nextAiringAtMs - nowMs > dayMs)
@@ -225,7 +266,8 @@ export function classifyRadarItems(
       if (filter === 'behind') continue;
     }
 
-    if (record.nextAiringAtMs && record.nextAiringAtMs > nowMs) {
+    // Upcoming schedule buckets only include non-finished shows with a future air date
+    if (!finished && record.nextAiringAtMs && record.nextAiringAtMs > nowMs) {
       const diff = record.nextAiringAtMs - nowMs;
       const nowDate = new Date(nowMs);
       const endOfToday = new Date(

@@ -125,6 +125,7 @@ export interface RadarAiringRecord {
   nextAiringAtMs?: number;
   nextAirDateOnly?: boolean;
   lastAiredEpisodeNumber?: number;
+  lastAiredAtMs?: number;
   fetchedAt: number;
 }
 

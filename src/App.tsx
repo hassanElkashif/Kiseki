@@ -32,6 +32,7 @@ import {
 import {
   getShowsNeedingRadarRefresh,
   loadRadarCache,
+  parseAniListFuzzyDateToMs,
   parseTmdbAirDateToMs,
   saveRadarCache,
   type RadarCacheMap,
@@ -256,6 +257,7 @@ export default function App() {
             : info.status === 'FINISHED' && info.episodes
               ? info.episodes
               : undefined,
+          lastAiredAtMs: parseAniListFuzzyDateToMs(info.endDate),
           fetchedAt,
         };
         updatedAny = true;
@@ -282,6 +284,7 @@ export default function App() {
           nextAiringAtMs: parseTmdbAirDateToMs(info.nextEpisode?.air_date),
           nextAirDateOnly: true,
           lastAiredEpisodeNumber: info.lastEpisode?.episode_number,
+          lastAiredAtMs: parseTmdbAirDateToMs(info.lastEpisode?.air_date),
           fetchedAt,
         };
         updatedAny = true;
