@@ -102,7 +102,7 @@ export function WatchingView({
             className="inline-flex items-center justify-center gap-2 rounded-full bg-[#101014] hover:bg-[#17171D] border border-white/[0.1] px-4 py-2 text-[12px] font-medium text-[#E4E4E7] transition-colors whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[#A78BFA]/70"
           >
             <Upload className="h-3.5 w-3.5 text-[#A78BFA]/85" strokeWidth={1.5} />
-            Import CSV (MDL / MAL)
+            Import MDL
           </button>
         </div>
       </div>

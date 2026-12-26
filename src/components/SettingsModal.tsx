@@ -4,6 +4,7 @@ import {
   Bell,
   CalendarPlus,
   CheckCircle2,
+  Database,
   Download,
   ExternalLink,
   Link2,
@@ -34,6 +35,7 @@ interface SettingsModalProps {
   onSaveSettings: (next: KisekiSettings) => void;
   onDisconnectAniList: () => void;
   onExportIcs: () => void;
+  onOpenDataBackup?: () => void;
   onNotify: (msg: string) => void;
   onClose: () => void;
 }
@@ -54,6 +56,7 @@ export function SettingsModal({
   onSaveSettings,
   onDisconnectAniList,
   onExportIcs,
+  onOpenDataBackup,
   onNotify,
   onClose,
 }: SettingsModalProps) {
@@ -356,43 +359,61 @@ export function SettingsModal({
           </select>
         </div>
 
-        {/* Backup Reminder / Auto-Export */}
-        <div className="rounded-[12px] border border-white/[0.08] bg-[#0B0B0F]/80 p-4 flex items-center justify-between gap-4">
-          <div className="flex items-start gap-2.5 min-w-0">
-            <Download className="h-4 w-4 text-[#A78BFA] shrink-0 mt-0.5" strokeWidth={1.6} />
-            <div className="min-w-0">
-              <p className="text-[13px] font-medium text-[#F4F4F5]">
-                Backup Reminder / Auto-Export
-              </p>
-              <p className="text-[11.5px] text-[#9CA3AF] leading-relaxed mt-0.5">
-                Automatically downloads a timestamped JSON backup once per session after 5+ edits
-                (or every 30 minutes of changes). Off by default.
-              </p>
+        {/* Backup Reminder / Auto-Export + Data & Backup Access */}
+        <div className="rounded-[12px] border border-white/[0.08] bg-[#0B0B0F]/80 p-4 flex flex-col gap-3.5">
+          <div className="flex items-center justify-between gap-4">
+            <div className="flex items-start gap-2.5 min-w-0">
+              <Download className="h-4 w-4 text-[#A78BFA] shrink-0 mt-0.5" strokeWidth={1.6} />
+              <div className="min-w-0">
+                <p className="text-[13px] font-medium text-[#F4F4F5]">
+                  Backup Reminder / Auto-Export
+                </p>
+                <p className="text-[11.5px] text-[#9CA3AF] leading-relaxed mt-0.5">
+                  Automatically downloads a timestamped JSON backup once per session after 5+ edits
+                  (or every 30 minutes of changes). Off by default.
+                </p>
+              </div>
             </div>
+
+            <button
+              type="button"
+              role="switch"
+              aria-checked={Boolean(draft.autoBackupEnabled)}
+              aria-label="Backup Reminder / Auto-Export"
+              onClick={() =>
+                persistToggle({
+                  autoBackupEnabled: !draft.autoBackupEnabled,
+                })
+              }
+              className={`relative inline-flex h-6 w-11 shrink-0 items-center rounded-full border transition-colors duration-200 cursor-pointer focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[#A78BFA]/70 ${
+                draft.autoBackupEnabled
+                  ? 'bg-[#A78BFA]/85 border-[#A78BFA]'
+                  : 'bg-white/[0.07] border-white/[0.14]'
+              }`}
+            >
+              <span
+                className={`inline-block h-4 w-4 rounded-full bg-[#F4F4F5] transition-transform duration-200 ease-out ${
+                  draft.autoBackupEnabled ? 'translate-x-6' : 'translate-x-1'
+                }`}
+              />
+            </button>
           </div>
 
-          <button
-            type="button"
-            role="switch"
-            aria-checked={Boolean(draft.autoBackupEnabled)}
-            aria-label="Backup Reminder / Auto-Export"
-            onClick={() =>
-              persistToggle({
-                autoBackupEnabled: !draft.autoBackupEnabled,
-              })
-            }
-            className={`relative inline-flex h-6 w-11 shrink-0 items-center rounded-full border transition-colors duration-200 cursor-pointer focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[#A78BFA]/70 ${
-              draft.autoBackupEnabled
-                ? 'bg-[#A78BFA]/85 border-[#A78BFA]'
-                : 'bg-white/[0.07] border-white/[0.14]'
-            }`}
-          >
-            <span
-              className={`inline-block h-4 w-4 rounded-full bg-[#F4F4F5] transition-transform duration-200 ease-out ${
-                draft.autoBackupEnabled ? 'translate-x-6' : 'translate-x-1'
-              }`}
-            />
-          </button>
+          {onOpenDataBackup && (
+            <div className="pt-2 border-t border-white/[0.06]">
+              <button
+                type="button"
+                onClick={() => {
+                  onClose();
+                  onOpenDataBackup();
+                }}
+                className="inline-flex items-center gap-1.5 rounded-full border border-white/[0.12] hover:border-[#A78BFA]/45 bg-white/[0.04] hover:bg-white/[0.08] px-3.5 py-1.5 text-[11.5px] font-medium text-[#E4E4E7] transition-colors cursor-pointer"
+              >
+                <Database className="h-3.5 w-3.5 text-[#A78BFA]" strokeWidth={1.6} />
+                Open Data &amp; Backup (JSON / AniList / MDL)
+              </button>
+            </div>
+          )}
         </div>
 
         {/* Release Alerts */}

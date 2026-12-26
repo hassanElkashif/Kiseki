@@ -78,8 +78,7 @@ import type {
   WatchStatus,
 } from './types';
 import { BoardView } from './components/BoardView';
-import { CsvImportModal } from './components/CsvImportModal';
-import { DataBackupModal } from './components/DataBackupModal';
+import { DataBackupModal, type BackupModalTab } from './components/DataBackupModal';
 import { GachaModal } from './components/GachaModal';
 import { PinModal } from './components/PinModal';
 import { PlayerModal } from './components/PlayerModal';
@@ -103,8 +102,8 @@ export default function App() {
 
   const [selectedShowId, setSelectedShowId] = useState<string | null>(null);
   const [isPinOpen, setIsPinOpen] = useState(false);
-  const [isCsvOpen, setIsCsvOpen] = useState(false);
   const [isBackupOpen, setIsBackupOpen] = useState(false);
+  const [backupInitialTab, setBackupInitialTab] = useState<BackupModalTab>('backup');
   const [isSettingsOpen, setIsSettingsOpen] = useState(false);
   const [isGachaOpen, setIsGachaOpen] = useState(false);
   const [isTonightsPickOpen, setIsTonightsPickOpen] = useState(false);
@@ -856,48 +855,60 @@ export default function App() {
     [flashToast, fetchAiringForShows, markUserEdit]
   );
 
+  const openDataBackup = useCallback((tab: BackupModalTab = 'backup') => {
+    setBackupInitialTab(tab);
+    setIsBackupOpen(true);
+  }, []);
+
   const handleImportCsvRows = useCallback(
     (rows: CsvPreviewRow[]) => {
       if (rows.length === 0) return;
+      const prev = stateRef.current;
       const todayIso = new Date().toISOString().slice(0, 10);
+      const existingTitles = new Set(prev.shows.map((s) => s.title.toLowerCase()));
+      const additions: ShowEntry[] = rows
+        .filter((r) => !existingTitles.has(r.title.toLowerCase()))
+        .map((row, idx) => ({
+          id: `import-${row.title.toLowerCase().replace(/[^a-z0-9]+/g, '-')}-${Date.now()}-${idx}`,
+          index: prev.shows.length + idx + 1,
+          title: row.title,
+          originalTitle: row.originalTitle,
+          year: row.year,
+          kind: row.kind,
+          studio: 'Imported CSV',
+          episodesWatched: row.episodesWatched,
+          totalEpisodes: row.totalEpisodes,
+          minutesPerEpisode: row.kind === 'K-Drama' || row.kind === 'C-Drama' ? 60 : 24,
+          status: row.status,
+          mood: row.mood,
+          format: idx % 3 === 0 ? 'cluster' : 'poster',
+          artKey: 'custom',
+          quote: `Imported from watchlist — ${row.year}.`,
+          reflection: 'Added via CSV import.',
+          traits: [MOOD_MAP[row.mood].shortLabel, row.kind],
+          streaming: ['Archive Import'],
+          cast: [{ name: 'Archive', role: 'Lead', initials: row.title.slice(0, 2).toUpperCase() }],
+          rating: row.rating,
+          lastUpdated: todayIso,
+          isPinnedByUser: true,
+        }));
 
-      setState((prev) => {
-        const existingTitles = new Set(prev.shows.map((s) => s.title.toLowerCase()));
-        const additions: ShowEntry[] = rows
-          .filter((r) => !existingTitles.has(r.title.toLowerCase()))
-          .map((row, idx) => ({
-            id: `import-${row.title.toLowerCase().replace(/[^a-z0-9]+/g, '-')}-${Date.now()}-${idx}`,
-            index: prev.shows.length + idx + 1,
-            title: row.title,
-            originalTitle: row.originalTitle,
-            year: row.year,
-            kind: row.kind,
-            studio: 'Imported CSV',
-            episodesWatched: row.episodesWatched,
-            totalEpisodes: row.totalEpisodes,
-            minutesPerEpisode: row.kind === 'K-Drama' || row.kind === 'C-Drama' ? 60 : 24,
-            status: row.status,
-            mood: row.mood,
-            format: idx % 3 === 0 ? 'cluster' : 'poster',
-            artKey: 'custom',
-            quote: `Imported from watchlist — ${row.year}.`,
-            reflection: 'Added via MDL / MAL CSV import.',
-            traits: [MOOD_MAP[row.mood].shortLabel, row.kind],
-            streaming: ['Archive Import'],
-            cast: [{ name: 'Archive', role: 'Lead', initials: row.title.slice(0, 2).toUpperCase() }],
-            rating: row.rating,
-            lastUpdated: todayIso,
-            isPinnedByUser: true,
-          }));
+      if (additions.length === 0) {
+        flashToast('All entries already exist in archive');
+        return;
+      }
 
-        return {
-          ...prev,
-          shows: [...prev.shows, ...additions].map((s, idx) => ({ ...s, index: idx + 1 })),
-        };
-      });
+      const nextState: AppState = {
+        ...prev,
+        shows: [...prev.shows, ...additions].map((s, idx) => ({ ...s, index: idx + 1 })),
+      };
+      stateRef.current = nextState;
+      setState(nextState);
 
       markUserEdit();
-      flashToast(`Imported ${rows.length} entries into archive`);
+      flashToast(
+        `Imported ${additions.length} new ${additions.length === 1 ? 'entry' : 'entries'} into archive`
+      );
     },
     [flashToast, markUserEdit]
   );
@@ -1128,8 +1139,8 @@ export default function App() {
                   shows={state.shows}
                   onStepEpisode={handleStepEpisode}
                   onSelectShow={setSelectedShowId}
-                  onOpenCsvImport={() => setIsCsvOpen(true)}
-                  onOpenDataBackup={() => setIsBackupOpen(true)}
+                  onOpenCsvImport={() => openDataBackup('mdl')}
+                  onOpenDataBackup={() => openDataBackup('backup')}
                   recentPulseId={recentPulseId}
                 />
               </motion.div>
@@ -1257,18 +1268,11 @@ export default function App() {
             />
           )}
 
-          {isCsvOpen && (
-            <CsvImportModal
-              key="csv-modal"
-              onClose={() => setIsCsvOpen(false)}
-              onImportRows={handleImportCsvRows}
-            />
-          )}
-
           {isBackupOpen && (
             <DataBackupModal
-              key="data-backup-modal"
+              key={`data-backup-modal-${backupInitialTab}`}
               currentState={state}
+              initialTab={backupInitialTab}
               aniListAuth={aniListAuth}
               onOpenSettings={() => setIsSettingsOpen(true)}
               onDisconnectAniList={handleDisconnectAniList}
@@ -1293,6 +1297,7 @@ export default function App() {
               }}
               onDisconnectAniList={handleDisconnectAniList}
               onExportIcs={handleExportIcs}
+              onOpenDataBackup={() => openDataBackup('backup')}
               onNotify={flashToast}
               onClose={() => setIsSettingsOpen(false)}
             />

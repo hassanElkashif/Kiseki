@@ -102,7 +102,7 @@ test('pickGachaShow prioritizes unwatched entries deterministically', () => {
   assert.notEqual(pickedOther!.id, picked!.id);
 });
 
-test('parseCsvImport parses MDL / MAL formatted rows cleanly', () => {
+test('parseCsvImport parses 8-column positional CSV rows cleanly', () => {
   const rows = parseCsvImport(SAMPLE_IMPORT_CSV);
   assert.equal(rows.length, 4);
   assert.equal(rows[0].title, 'Pluto');

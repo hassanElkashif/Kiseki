@@ -290,6 +290,37 @@ function sanitizeShowEntry(raw: unknown, fallbackIndex: number): ShowEntry | nul
             name: asOptionalString((obj.trailer as Record<string, unknown>).name),
           }
         : undefined,
+    watchProviders:
+      obj.watchProviders &&
+      typeof obj.watchProviders === 'object' &&
+      !Array.isArray(obj.watchProviders) &&
+      typeof (obj.watchProviders as Record<string, unknown>).region === 'string' &&
+      Array.isArray((obj.watchProviders as Record<string, unknown>).providers) &&
+      typeof (obj.watchProviders as Record<string, unknown>).fetchedAt === 'number'
+        ? {
+            region: String((obj.watchProviders as Record<string, unknown>).region),
+            link: asOptionalString((obj.watchProviders as Record<string, unknown>).link),
+            providers: ((obj.watchProviders as Record<string, unknown>).providers as unknown[])
+              .filter(
+                (p): p is Record<string, unknown> =>
+                  Boolean(p) &&
+                  typeof p === 'object' &&
+                  typeof (p as Record<string, unknown>).name === 'string'
+              )
+              .map((p) => {
+                const kind = String(p.kind);
+                return {
+                  name: String(p.name),
+                  logoPath: asOptionalString(p.logoPath),
+                  kind: (kind === 'flatrate' || kind === 'free' || kind === 'rent' || kind === 'buy'
+                    ? kind
+                    : 'flatrate') as 'flatrate' | 'free' | 'rent' | 'buy',
+                };
+              })
+              .slice(0, 8),
+            fetchedAt: Number((obj.watchProviders as Record<string, unknown>).fetchedAt),
+          }
+        : undefined,
     airingStatus: asOptionalString(obj.airingStatus),
     artKey: asOptionalString(obj.artKey) as ShowEntry['artKey'],
     quote: typeof obj.quote === 'string' ? obj.quote : '',

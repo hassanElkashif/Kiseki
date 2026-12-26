@@ -20,26 +20,14 @@ async function waitForFonts(): Promise<void> {
   }
 }
 
-function isLikelyCorsBlocked(url: string): boolean {
-  try {
-    if (url.startsWith('/') || url.startsWith('data:')) return false;
-    const parsed = new URL(url, typeof window !== 'undefined' ? window.location.origin : 'http://localhost');
-    if (typeof window !== 'undefined' && parsed.origin === window.location.origin) return false;
-    // AniList CDN omits Access-Control-Allow-Origin headers
-    return /(^|\.)anilist\.co$/i.test(parsed.hostname);
-  } catch {
-    return false;
-  }
-}
-
 function resolveCanvasSafeImageUrl(imageUrl?: string, fallbackImageUrl?: string): string | undefined {
-  if (imageUrl && !isLikelyCorsBlocked(imageUrl)) return imageUrl;
-  if (fallbackImageUrl && !isLikelyCorsBlocked(fallbackImageUrl)) return fallbackImageUrl;
+  if (imageUrl && imageUrl.trim().length > 0) return imageUrl.trim();
+  if (fallbackImageUrl && fallbackImageUrl.trim().length > 0) return fallbackImageUrl.trim();
   return undefined;
 }
 
 function loadCorsImage(url?: string, timeoutMs = 4000): Promise<HTMLImageElement | null> {
-  if (!url || typeof Image === 'undefined' || isLikelyCorsBlocked(url)) {
+  if (!url || typeof Image === 'undefined') {
     return Promise.resolve(null);
   }
   return new Promise((resolve) => {
@@ -187,27 +175,35 @@ function drawPosterOrFallback(
   drawRoundedRect(ctx, x, y, w, h, radius);
   ctx.clip();
 
+  let drewImage = false;
   if (img) {
-    const imgRatio = img.naturalWidth / img.naturalHeight;
-    const boxRatio = w / h;
-    let drawW = w;
-    let drawH = h;
-    let drawX = x;
-    let drawY = y;
-    if (imgRatio > boxRatio) {
-      drawW = h * imgRatio;
-      drawX = x - (drawW - w) / 2;
-    } else {
-      drawH = w / imgRatio;
-      drawY = y - (drawH - h) / 2;
+    try {
+      const imgRatio = img.naturalWidth / img.naturalHeight;
+      const boxRatio = w / h;
+      let drawW = w;
+      let drawH = h;
+      let drawX = x;
+      let drawY = y;
+      if (imgRatio > boxRatio) {
+        drawW = h * imgRatio;
+        drawX = x - (drawW - w) / 2;
+      } else {
+        drawH = w / imgRatio;
+        drawY = y - (drawH - h) / 2;
+      }
+      ctx.drawImage(img, drawX, drawY, drawW, drawH);
+      const shade = ctx.createLinearGradient(x, y, x, y + h);
+      shade.addColorStop(0, 'rgba(8,8,10,0.04)');
+      shade.addColorStop(1, 'rgba(8,8,10,0.34)');
+      ctx.fillStyle = shade;
+      ctx.fillRect(x, y, w, h);
+      drewImage = true;
+    } catch {
+      drewImage = false;
     }
-    ctx.drawImage(img, drawX, drawY, drawW, drawH);
-    const shade = ctx.createLinearGradient(x, y, x, y + h);
-    shade.addColorStop(0, 'rgba(8,8,10,0.04)');
-    shade.addColorStop(1, 'rgba(8,8,10,0.34)');
-    ctx.fillStyle = shade;
-    ctx.fillRect(x, y, w, h);
-  } else {
+  }
+
+  if (!drewImage) {
     const grad = ctx.createLinearGradient(x, y, x + w, y + h);
     grad.addColorStop(0, '#181820');
     grad.addColorStop(0.6, `${accentHex}38`);
