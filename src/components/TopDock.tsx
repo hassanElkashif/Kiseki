@@ -1,5 +1,5 @@
 import { motion } from 'framer-motion';
-import { Dices, Download, Plus, Search, Settings } from 'lucide-react';
+import { Dices, Download, Plus, Search, Settings, Sparkles } from 'lucide-react';
 import type { ShowEntry, ViewMode } from '../types';
 import type { UnreadAlertItem } from '../utils/alerts';
 import {
@@ -13,6 +13,7 @@ interface TopDockProps {
   activeView: ViewMode;
   onChangeView: (view: ViewMode) => void;
   onOpenGacha: () => void;
+  onOpenTonightsPick: () => void;
   onOpenPin: () => void;
   onOpenSearch: () => void;
   onExportBackup: () => void;
@@ -39,6 +40,7 @@ export function TopDock({
   activeView,
   onChangeView,
   onOpenGacha,
+  onOpenTonightsPick,
   onOpenPin,
   onOpenSearch,
   onExportBackup,
@@ -72,23 +74,23 @@ export function TopDock({
       <header className="fixed top-4 inset-x-0 z-30 flex justify-center px-2 sm:px-6 pointer-events-none">
         <nav
           aria-label="Primary navigation"
-          className="kiseki-glass pointer-events-auto flex items-center justify-between gap-1 sm:gap-5 w-full max-w-[1160px] rounded-full px-1.5 sm:px-4 py-1.5 sm:py-2"
+          className="kiseki-glass pointer-events-auto flex items-center justify-between gap-0.5 sm:gap-5 w-full max-w-[1160px] rounded-full px-1.5 sm:px-4 py-1.5 sm:py-2"
         >
         {/* Left: Minimal Brand Mark */}
         <button
           type="button"
           onClick={() => onChangeView('board')}
           aria-label="Kiseki home"
-          className="flex items-center gap-1.5 sm:gap-2 px-1 py-1.5 sm:pl-1.5 sm:pr-1 sm:py-1 text-left whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[#A78BFA]/70 rounded-full group cursor-pointer"
+          className="hidden sm:flex items-center gap-2 pl-1.5 pr-1 py-1 text-left whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[#A78BFA]/70 rounded-full group cursor-pointer"
         >
           <span
             className="block h-1.5 w-1.5 rounded-full bg-[#A78BFA] opacity-85 transition-opacity group-hover:opacity-100"
             aria-hidden="true"
           />
-          <span className="hidden sm:inline text-[13px] font-semibold tracking-[0.2em] text-[#F4F4F5] uppercase">
+          <span className="text-[13px] font-semibold tracking-[0.2em] text-[#F4F4F5] uppercase">
             Kiseki
           </span>
-          <span className="kiseki-mono text-[10px] tracking-[0.16em] text-[#9CA3AF] hidden sm:inline">
+          <span className="kiseki-mono text-[10px] tracking-[0.16em] text-[#9CA3AF]">
             軌跡
           </span>
         </button>
@@ -133,10 +135,21 @@ export function TopDock({
             onClick={onOpenGacha}
             aria-label="Open Gacha backlog randomizer"
             title="Gacha Backlog Picker"
-            className="flex items-center gap-1.5 p-1 sm:px-3 sm:py-1.5 rounded-full text-[12px] font-medium text-[#D4D4D8] hover:text-[#F4F4F5] hover:bg-white/[0.06] border border-transparent hover:border-white/[0.08] transition-all duration-200 ease-out whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[#A78BFA]/70"
+            className="flex items-center gap-1.5 p-1 sm:px-2.5 sm:py-1.5 rounded-full text-[12px] font-medium text-[#D4D4D8] hover:text-[#F4F4F5] hover:bg-white/[0.06] border border-transparent hover:border-white/[0.08] transition-all duration-200 ease-out whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[#A78BFA]/70"
           >
             <Dices className="h-3.5 w-3.5 text-[#A78BFA]/85" strokeWidth={1.5} />
-            <span className="hidden md:inline">Gacha</span>
+            <span className="hidden lg:inline">Gacha</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={onOpenTonightsPick}
+            aria-label="Open Tonight's Pick discovery"
+            title="Tonight's Pick (No List Required)"
+            className="flex items-center gap-1.5 p-1 sm:px-2.5 sm:py-1.5 rounded-full text-[12px] font-medium text-[#D4D4D8] hover:text-[#F4F4F5] hover:bg-white/[0.06] border border-transparent hover:border-white/[0.08] transition-all duration-200 ease-out whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[#A78BFA]/70"
+          >
+            <Sparkles className="h-3.5 w-3.5 text-[#A78BFA]/90" strokeWidth={1.5} />
+            <span className="hidden xl:inline">Tonight&apos;s Pick</span>
           </button>
 
           <button

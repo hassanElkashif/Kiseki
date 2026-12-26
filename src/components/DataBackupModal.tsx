@@ -24,8 +24,10 @@ import {
   parseAndValidateBackupJson,
   replaceBackupState,
 } from '../utils/backup';
+import type { MdlResolvedEntry } from '../utils/mdl';
+import { MdlImportPanel } from './MdlImportPanel';
 
-export type BackupModalTab = 'backup' | 'anilist';
+export type BackupModalTab = 'backup' | 'anilist' | 'mdl';
 
 interface PendingBackupPreview {
   fileName: string;
@@ -52,6 +54,9 @@ interface DataBackupModalProps {
     entries: AniListCollectionEntry[],
     userName: string
   ) => { added: number; updated: number; skipped: number; sampleTitles: string[] };
+  onImportMdlEntries: (
+    resolved: MdlResolvedEntry[]
+  ) => { added: number; updated: number; unmatched: number; sampleTitles: string[] };
   onFlashError?: (message: string) => void;
   onBackupExported?: () => void;
 }
@@ -67,6 +72,7 @@ export function DataBackupModal({
   onClose,
   onApplyBackupState,
   onImportAniListEntries,
+  onImportMdlEntries,
   onFlashError,
   onBackupExported,
 }: DataBackupModalProps) {
@@ -286,14 +292,14 @@ export function DataBackupModal({
         <div
           role="tablist"
           aria-label="Data management options"
-          className="inline-flex items-center gap-1 rounded-full bg-[#0B0B0F] border border-white/[0.08] p-1 self-start"
+          className="flex flex-wrap items-center gap-1 rounded-[18px] sm:rounded-full bg-[#0B0B0F] border border-white/[0.08] p-1 self-start"
         >
           <button
             type="button"
             role="tab"
             aria-selected={activeTab === 'backup'}
             onClick={() => setActiveTab('backup')}
-            className={`px-4 py-1.5 rounded-full text-[12px] font-medium transition-colors whitespace-nowrap cursor-pointer ${
+            className={`px-3 sm:px-4 py-1.5 rounded-full text-[11.5px] sm:text-[12px] font-medium transition-colors whitespace-nowrap cursor-pointer ${
               activeTab === 'backup'
                 ? 'bg-white/[0.11] text-[#F4F4F5]'
                 : 'text-[#9CA3AF] hover:text-[#F4F4F5]'
@@ -306,13 +312,26 @@ export function DataBackupModal({
             role="tab"
             aria-selected={activeTab === 'anilist'}
             onClick={() => setActiveTab('anilist')}
-            className={`px-4 py-1.5 rounded-full text-[12px] font-medium transition-colors whitespace-nowrap cursor-pointer ${
+            className={`px-3 sm:px-4 py-1.5 rounded-full text-[11.5px] sm:text-[12px] font-medium transition-colors whitespace-nowrap cursor-pointer ${
               activeTab === 'anilist'
                 ? 'bg-white/[0.11] text-[#F4F4F5]'
                 : 'text-[#9CA3AF] hover:text-[#F4F4F5]'
             }`}
           >
             Import from AniList
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={activeTab === 'mdl'}
+            onClick={() => setActiveTab('mdl')}
+            className={`px-3 sm:px-4 py-1.5 rounded-full text-[11.5px] sm:text-[12px] font-medium transition-colors whitespace-nowrap cursor-pointer ${
+              activeTab === 'mdl'
+                ? 'bg-white/[0.11] text-[#F4F4F5]'
+                : 'text-[#9CA3AF] hover:text-[#F4F4F5]'
+            }`}
+          >
+            Import from MDL
           </button>
         </div>
 
@@ -455,7 +474,7 @@ export function DataBackupModal({
               </div>
             )}
           </div>
-        ) : (
+        ) : activeTab === 'anilist' ? (
           <div className="flex flex-col gap-5" role="tabpanel" aria-label="Import from AniList">
             <form onSubmit={handleAniListSubmit} className="flex flex-col gap-3">
               <label
@@ -599,6 +618,11 @@ export function DataBackupModal({
               )}
             </div>
           </div>
+        ) : (
+          <MdlImportPanel
+            onImportMdlEntries={onImportMdlEntries}
+            onFlashError={onFlashError}
+          />
         )}
 
         {/* Footer */}

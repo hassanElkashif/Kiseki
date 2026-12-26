@@ -1,6 +1,6 @@
-import { useMemo } from 'react';
-import { motion } from 'framer-motion';
-import { ArrowUpRight, Clock, Dices, Flame, Layers } from 'lucide-react';
+import { useMemo, useState } from 'react';
+import { AnimatePresence, motion } from 'framer-motion';
+import { ArrowUpRight, Clock, Dices, Flame, Layers, Sparkles } from 'lucide-react';
 import { MOOD_MAP } from '../data/seed';
 import type { ShowEntry } from '../types';
 import {
@@ -10,6 +10,8 @@ import {
   getSoulAuraPalette,
 } from '../utils/archive';
 import { ArtworkFrame } from './ArtworkFrame';
+import { SoulCardModal } from './SoulCardModal';
+import { TasteClashPanel } from './TasteClashPanel';
 
 interface SoulViewProps {
   shows: ShowEntry[];
@@ -19,6 +21,7 @@ interface SoulViewProps {
   onSelectShow: (showId: string) => void;
   onOpenBoard: () => void;
   onOpenGacha: () => void;
+  onNotify: (msg: string) => void;
 }
 
 const EASE = [0.22, 1, 0.36, 1] as const;
@@ -31,7 +34,11 @@ export function SoulView({
   onSelectShow,
   onOpenBoard,
   onOpenGacha,
+  onNotify,
 }: SoulViewProps) {
+  const [subTab, setSubTab] = useState<'soul' | 'clash'>('soul');
+  const [isSoulCardOpen, setIsSoulCardOpen] = useState(false);
+
   const stats = useMemo(() => calculateStats(shows, streakDays), [shows, streakDays]);
   const moodDna = useMemo(() => calculateMoodDNA(shows), [shows]);
   const aura = useMemo(() => getSoulAuraPalette(shows), [shows]);
@@ -56,19 +63,88 @@ export function SoulView({
     [shows]
   );
 
-  if (!heroShow) return null;
-
-  const yearStr = String(heroShow.year);
+  const yearStr = heroShow ? String(heroShow.year) : '2026';
   const yearTop = yearStr.slice(0, 2);
   const yearBottom = yearStr.slice(2, 4);
-  const heroAccent = heroShow.accentColor || MOOD_MAP[heroShow.mood].accentHex;
+  const heroAccent = heroShow
+    ? heroShow.accentColor || MOOD_MAP[heroShow.mood].accentHex
+    : aura.primary;
 
   return (
     <section
       aria-label="Soul aura profile bento"
       className="mx-auto w-full max-w-[1240px] px-4 sm:px-6 lg:px-8 pt-22 pb-14"
     >
-      {/* Asymmetric Dark Editorial Bento Grid */}
+      {/* Top Bar: Segmented Toggle ("My Soul" | "Taste Clash") + Generate Soul Card Action */}
+      <div className="flex flex-wrap items-center justify-between gap-3 mb-5">
+        <div
+          role="tablist"
+          aria-label="Soul workspace mode"
+          className="inline-flex items-center rounded-full bg-[#101014] border border-white/[0.08] p-1"
+        >
+          {(
+            [
+              { id: 'soul', label: 'My Soul' },
+              { id: 'clash', label: 'Taste Clash' },
+            ] as const
+          ).map((tab) => {
+            const active = subTab === tab.id;
+            return (
+              <button
+                key={tab.id}
+                type="button"
+                role="tab"
+                aria-selected={active}
+                onClick={() => setSubTab(tab.id)}
+                className={`relative px-4 py-1.5 rounded-full text-[12px] font-medium transition-colors whitespace-nowrap cursor-pointer ${
+                  active ? 'text-[#F4F4F5]' : 'text-[#9CA3AF] hover:text-[#E4E4E7]'
+                }`}
+              >
+                {active && (
+                  <motion.span
+                    layoutId="kiseki-soul-subtab-pill"
+                    transition={{ duration: 0.28, ease: EASE }}
+                    className="absolute inset-0 rounded-full bg-white/[0.11] border border-white/[0.16]"
+                    aria-hidden="true"
+                  />
+                )}
+                <span className="relative z-10">{tab.label}</span>
+              </button>
+            );
+          })}
+        </div>
+
+        <button
+          type="button"
+          onClick={() => setIsSoulCardOpen(true)}
+          className="inline-flex items-center gap-2 rounded-full bg-[#F4F4F5] hover:bg-white text-[#08080A] px-4 py-2 text-[12px] font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+        >
+          <Sparkles className="h-3.5 w-3.5" strokeWidth={2} />
+          Generate Soul Card
+        </button>
+      </div>
+
+      {subTab === 'clash' ? (
+        <TasteClashPanel onNotify={onNotify} />
+      ) : !heroShow ? (
+        <div className="kiseki-bento rounded-[10px] p-10 sm:p-16 text-center flex flex-col items-center gap-4">
+          <p className="kiseki-mono text-[10px] uppercase tracking-[0.22em] text-[#9CA3AF]">
+            Empty Archive · 00
+          </p>
+          <p className="kiseki-serif italic text-3xl text-[#F4F4F5]">
+            Generate a Soul Card from any AniList profile or 3 favorite picks.
+          </p>
+          <button
+            type="button"
+            onClick={() => setIsSoulCardOpen(true)}
+            className="mt-2 inline-flex items-center gap-2 rounded-full bg-[#F4F4F5] hover:bg-white text-[#08080A] px-5 py-2.5 text-[12px] font-semibold transition-colors cursor-pointer"
+          >
+            <Sparkles className="h-3.5 w-3.5" strokeWidth={2} />
+            Generate Soul Card
+          </button>
+        </div>
+      ) : (
+      /* Asymmetric Dark Editorial Bento Grid */
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-3.5">
         {/* LEFT COLUMN (3 cols) */}
         <div className="lg:col-span-3 flex flex-col gap-3.5">
@@ -496,6 +572,18 @@ export function SoulView({
           </button>
         </motion.div>
       </div>
+      )}
+
+      <AnimatePresence>
+        {isSoulCardOpen && (
+          <SoulCardModal
+            key="soul-card-modal"
+            shows={shows}
+            onClose={() => setIsSoulCardOpen(false)}
+            onNotify={onNotify}
+          />
+        )}
+      </AnimatePresence>
     </section>
   );
 }

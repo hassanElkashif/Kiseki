@@ -64,6 +64,7 @@ import {
   loadStringSet,
   saveStringSet,
 } from './utils/alerts';
+import { mergeMdlEntriesIntoShows, type MdlResolvedEntry } from './utils/mdl';
 import { loadArchiveState, saveArchiveState } from './utils/storage';
 import type {
   AniListAuthState,
@@ -84,6 +85,7 @@ import { SearchModal } from './components/SearchModal';
 import { SettingsModal } from './components/SettingsModal';
 import { ShowDetailModal } from './components/ShowDetailModal';
 import { SoulView } from './components/SoulView';
+import { TonightsPickModal } from './components/TonightsPickModal';
 import { TopDock } from './components/TopDock';
 import { WatchingView } from './components/WatchingView';
 
@@ -102,6 +104,7 @@ export default function App() {
   const [isBackupOpen, setIsBackupOpen] = useState(false);
   const [isSettingsOpen, setIsSettingsOpen] = useState(false);
   const [isGachaOpen, setIsGachaOpen] = useState(false);
+  const [isTonightsPickOpen, setIsTonightsPickOpen] = useState(false);
   const [isSearchOpen, setIsSearchOpen] = useState(false);
   const [playerRequest, setPlayerRequest] = useState<PlayerLaunchRequest | null>(null);
 
@@ -906,6 +909,36 @@ export default function App() {
     [flashToast, state, fetchAiringForShows, markUserEdit, recordActivity]
   );
 
+  const handleImportMdlEntries = useCallback(
+    (resolved: MdlResolvedEntry[]) => {
+      const todayIso = new Date().toISOString().slice(0, 10);
+      const result = mergeMdlEntriesIntoShows(state.shows, resolved, todayIso);
+      const nextState: AppState = {
+        ...state,
+        shows: result.shows,
+      };
+      setState(nextState);
+      saveArchiveState(nextState);
+      flashToast(`MDL · +${result.added} new, ${result.updated} updated`);
+
+      if (result.affectedActiveShows.length > 0) {
+        for (const show of result.affectedActiveShows) {
+          failedRadarCooldownRef.current.delete(show.id);
+        }
+        void fetchAiringForShows(result.affectedActiveShows);
+      }
+
+      markUserEdit();
+      return {
+        added: result.added,
+        updated: result.updated,
+        unmatched: result.unmatched,
+        sampleTitles: result.sampleTitles,
+      };
+    },
+    [flashToast, state, fetchAiringForShows, markUserEdit]
+  );
+
   const handleDeleteShow = useCallback(
     (showId: string) => {
       setState((prev) => {
@@ -999,6 +1032,7 @@ export default function App() {
           activeView={activeView}
           onChangeView={setActiveView}
           onOpenGacha={() => setIsGachaOpen(true)}
+          onOpenTonightsPick={() => setIsTonightsPickOpen(true)}
           onOpenPin={() => setIsPinOpen(true)}
           onOpenSearch={() => setIsSearchOpen(true)}
           onExportBackup={handleQuickExportBackup}
@@ -1096,6 +1130,7 @@ export default function App() {
                   onSelectShow={setSelectedShowId}
                   onOpenBoard={() => setActiveView('board')}
                   onOpenGacha={() => setIsGachaOpen(true)}
+                  onNotify={flashToast}
                 />
               </motion.div>
             )}
@@ -1197,6 +1232,7 @@ export default function App() {
               onClose={() => setIsBackupOpen(false)}
               onApplyBackupState={handleApplyBackupState}
               onImportAniListEntries={handleImportAniListEntries}
+              onImportMdlEntries={handleImportMdlEntries}
               onFlashError={flashToast}
               onBackupExported={() => recordActivity('exported')}
             />
@@ -1250,6 +1286,27 @@ export default function App() {
                 handleStepEpisode(id, 1);
                 setActiveView('watching');
               }}
+            />
+          )}
+
+          {isTonightsPickOpen && (
+            <TonightsPickModal
+              key="tonights-pick-modal"
+              settings={settings}
+              existingShows={state.shows}
+              onClose={() => setIsTonightsPickOpen(false)}
+              onPinShow={(show) => {
+                handleCreateShow({ ...show, index: state.shows.length + 1 });
+              }}
+              onOpenTrailer={(show, trailer) => {
+                setPlayerRequest({
+                  show,
+                  mode: 'trailer',
+                  trailerKey: trailer?.key,
+                  trailerSite: trailer?.site,
+                });
+              }}
+              onNotify={flashToast}
             />
           )}
 
