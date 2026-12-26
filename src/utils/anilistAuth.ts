@@ -1,8 +1,16 @@
 import type { AniListAuthState, AniListViewer, WatchStatus } from '../types';
 
 export const ANILIST_AUTH_STORAGE_KEY = 'kiseki_anilist_auth_v1';
+export const ANILIST_OAUTH_STATE_STORAGE_KEY = 'kiseki_anilist_oauth_state_v1';
 const ANILIST_ENDPOINT = 'https://graphql.anilist.co';
 const ANILIST_AUTH_AUTHORIZE_URL = 'https://anilist.co/api/v2/oauth/authorize';
+
+export interface AniListOAuthCallback {
+  token: string;
+  state: string | null;
+  expiresInSeconds: number | null;
+  expiresAt: number | null;
+}
 
 export function getEffectiveAniListClientId(settingsClientId?: string): string {
   const fromSettings = (settingsClientId || '').trim();
@@ -13,19 +21,99 @@ export function getEffectiveAniListClientId(settingsClientId?: string): string {
   return '';
 }
 
-export function buildAniListOAuthUrl(clientId: string): string | null {
-  const clean = clientId.trim();
-  if (!/^\d+$/.test(clean)) return null;
-  return `${ANILIST_AUTH_AUTHORIZE_URL}?client_id=${encodeURIComponent(clean)}&response_type=token`;
+export function generateOAuthState(): string {
+  if (typeof globalThis.crypto !== 'undefined' && typeof globalThis.crypto.getRandomValues === 'function') {
+    const bytes = new Uint8Array(16);
+    globalThis.crypto.getRandomValues(bytes);
+    return Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
+  }
+  return `${Date.now().toString(16)}-${Math.random().toString(16).slice(2, 18)}`;
 }
 
-export function extractAccessTokenFromHash(hash: string): string | null {
+export function saveOAuthState(state: string): void {
+  if (typeof window === 'undefined') return;
+  try {
+    window.sessionStorage.setItem(ANILIST_OAUTH_STATE_STORAGE_KEY, state);
+  } catch {
+    // Ignore storage restrictions
+  }
+}
+
+export function consumeOAuthState(): string | null {
+  if (typeof window === 'undefined') return null;
+  try {
+    const stored = window.sessionStorage.getItem(ANILIST_OAUTH_STATE_STORAGE_KEY);
+    window.sessionStorage.removeItem(ANILIST_OAUTH_STATE_STORAGE_KEY);
+    return stored && stored.trim().length > 0 ? stored.trim() : null;
+  } catch {
+    return null;
+  }
+}
+
+export function validateOAuthState(
+  expectedState: string | null | undefined,
+  receivedState: string | null | undefined
+): boolean {
+  if (!expectedState || !receivedState) return false;
+  const expected = expectedState.trim();
+  const received = receivedState.trim();
+  if (!expected || expected.length !== received.length) return false;
+  let diff = 0;
+  for (let i = 0; i < expected.length; i += 1) {
+    diff |= expected.charCodeAt(i) ^ received.charCodeAt(i);
+  }
+  return diff === 0;
+}
+
+export function buildAniListOAuthUrl(clientId: string, state?: string): string | null {
+  const clean = clientId.trim();
+  if (!/^\d+$/.test(clean)) return null;
+  const base = `${ANILIST_AUTH_AUTHORIZE_URL}?client_id=${encodeURIComponent(clean)}&response_type=token`;
+  if (state && state.trim().length > 0) {
+    return `${base}&state=${encodeURIComponent(state.trim())}`;
+  }
+  return base;
+}
+
+export function extractOAuthCallbackFromHash(
+  hash: string,
+  nowMs = Date.now()
+): AniListOAuthCallback | null {
   if (!hash || !hash.includes('access_token=')) return null;
   const cleaned = hash.startsWith('#') ? hash.slice(1) : hash;
   const params = new URLSearchParams(cleaned);
   const token = params.get('access_token')?.trim();
   if (!token || token.length < 10) return null;
-  return token;
+
+  const rawState = params.get('state')?.trim();
+  const rawExpiresIn = params.get('expires_in')?.trim();
+  const parsedExpiresIn =
+    rawExpiresIn && /^\d+$/.test(rawExpiresIn) ? Number.parseInt(rawExpiresIn, 10) : null;
+  const expiresInSeconds =
+    parsedExpiresIn !== null && Number.isFinite(parsedExpiresIn) && parsedExpiresIn > 0
+      ? parsedExpiresIn
+      : null;
+
+  return {
+    token,
+    state: rawState && rawState.length > 0 ? rawState : null,
+    expiresInSeconds,
+    expiresAt: expiresInSeconds !== null ? nowMs + expiresInSeconds * 1000 : null,
+  };
+}
+
+export function extractAccessTokenFromHash(hash: string): string | null {
+  return extractOAuthCallbackFromHash(hash)?.token ?? null;
+}
+
+export function isAniListAuthExpired(
+  auth: Pick<AniListAuthState, 'expiresAt'> | null | undefined,
+  nowMs = Date.now()
+): boolean {
+  if (!auth || typeof auth.expiresAt !== 'number' || !Number.isFinite(auth.expiresAt)) {
+    return false;
+  }
+  return nowMs >= auth.expiresAt;
 }
 
 export function clearOAuthHashFromUrl(): void {
@@ -46,10 +134,15 @@ export function loadAniListAuth(): AniListAuthState | null {
     if (!parsed || typeof parsed.token !== 'string' || parsed.token.trim().length < 10) {
       return null;
     }
+    const expiresAt =
+      typeof parsed.expiresAt === 'number' && Number.isFinite(parsed.expiresAt)
+        ? parsed.expiresAt
+        : undefined;
     return {
       token: parsed.token.trim(),
       user: parsed.user || null,
       connectedAt: parsed.connectedAt || new Date().toISOString().slice(0, 10),
+      expiresAt,
     };
   } catch {
     return null;

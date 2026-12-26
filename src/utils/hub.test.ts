@@ -16,7 +16,11 @@ import {
 import {
   buildAniListOAuthUrl,
   extractAccessTokenFromHash,
+  extractOAuthCallbackFromHash,
+  generateOAuthState,
+  isAniListAuthExpired,
   mapWatchStatusToAniList,
+  validateOAuthState,
 } from './anilistAuth';
 import {
   classifyRadarItems,
@@ -155,12 +159,40 @@ test('player helpers convert SRT to VTT, detect HLS, validate direct URLs, and f
   assert.equal(formatPlayerTime(3661), '1:01:01');
 });
 
-test('anilistAuth helpers build OAuth URL, extract hash tokens, and map all 5 statuses', () => {
+test('anilistAuth helpers build OAuth URL, validate CSRF state, parse expires_in, and map all 5 statuses', () => {
   assert.equal(
     buildAniListOAuthUrl('12345'),
     'https://anilist.co/api/v2/oauth/authorize?client_id=12345&response_type=token'
   );
+  assert.equal(
+    buildAniListOAuthUrl('12345', 'nonce-abc'),
+    'https://anilist.co/api/v2/oauth/authorize?client_id=12345&response_type=token&state=nonce-abc'
+  );
   assert.equal(buildAniListOAuthUrl('not-a-number'), null);
+
+  const nonce = generateOAuthState();
+  assert.ok(nonce.length >= 16);
+  assert.equal(validateOAuthState(nonce, nonce), true);
+  assert.equal(validateOAuthState(nonce, 'wrong-state'), false);
+  assert.equal(validateOAuthState(null, nonce), false);
+  assert.equal(validateOAuthState(nonce, null), false);
+
+  const now = 1_700_000_000_000;
+  const cb = extractOAuthCallbackFromHash(
+    '#access_token=abcdefghijklmnop&token_type=Bearer&expires_in=3600&state=nonce-abc',
+    now
+  );
+  assert.deepEqual(cb, {
+    token: 'abcdefghijklmnop',
+    state: 'nonce-abc',
+    expiresInSeconds: 3600,
+    expiresAt: now + 3_600_000,
+  });
+
+  assert.equal(isAniListAuthExpired({ expiresAt: now + 10_000 }, now), false);
+  assert.equal(isAniListAuthExpired({ expiresAt: now - 1 }, now), true);
+  assert.equal(isAniListAuthExpired({ expiresAt: undefined }, now), false);
+
   assert.equal(
     extractAccessTokenFromHash('#access_token=abcdefghijklmnop&token_type=Bearer'),
     'abcdefghijklmnop'

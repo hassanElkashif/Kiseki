@@ -173,10 +173,25 @@ export function mapTmdbToShowUpdate(show: ShowEntry, details: TmdbTvDetails): Sh
     buildTmdbImageUrl(details.poster_path, 'poster') ||
     show.bannerUrl;
   const year = parseTmdbYear(details.first_air_date) || show.year;
-  const rating =
+  const tmdbScore =
     typeof details.vote_average === 'number' && details.vote_average > 0
       ? Number(details.vote_average.toFixed(1))
-      : show.rating;
+      : undefined;
+  const hasUserRating =
+    typeof show.rating === 'number' && Number.isFinite(show.rating) && show.rating > 0;
+  const rating = hasUserRating ? show.rating : (tmdbScore ?? show.rating);
+
+  const derivedStatus = deriveStatus(clampedWatched, realEpisodes);
+  let nextStatus = show.status || derivedStatus;
+  if (show.status !== 'paused' && show.status !== 'dropped') {
+    const completedChanged =
+      (realEpisodes > 0 && clampedWatched >= realEpisodes && show.status !== 'completed') ||
+      (show.status === 'completed' && clampedWatched < realEpisodes);
+    if (!show.status || completedChanged) {
+      nextStatus = derivedStatus;
+    }
+  }
+
   const overview = details.overview?.trim();
   const networkName = details.networks?.[0]?.name || show.studio;
   const genres =
@@ -193,7 +208,7 @@ export function mapTmdbToShowUpdate(show: ShowEntry, details: TmdbTvDetails): Sh
     bannerUrl,
     totalEpisodes: realEpisodes,
     episodesWatched: clampedWatched,
-    status: deriveStatus(clampedWatched, realEpisodes),
+    status: nextStatus,
     year,
     rating,
     studio: networkName,
@@ -467,13 +482,23 @@ export async function fetchTmdbTvDetails(
   };
 }
 
+export function shouldHydrateDrama(show: ShowEntry, force = false): boolean {
+  if (show.kind !== 'K-Drama' && show.kind !== 'C-Drama') return false;
+  if (force) return true;
+  const hasValidArtwork = Boolean(show.imageUrl && show.imageUrl.trim().length > 0);
+  if (show.tmdbId && hasValidArtwork) return false;
+  return true;
+}
+
 export async function hydrateSeedDramasFromTMDB(
   shows: ShowEntry[],
   onHydrated: (showId: string, details: TmdbTvDetails) => void,
-  signal?: AbortSignal
+  signal?: AbortSignal,
+  options?: { force?: boolean }
 ): Promise<void> {
   clearStaleTmdbCaches();
-  const dramaTargets = shows.filter((s) => s.kind === 'K-Drama' || s.kind === 'C-Drama');
+  const force = Boolean(options?.force);
+  const dramaTargets = shows.filter((s) => shouldHydrateDrama(s, force));
   if (dramaTargets.length === 0) return;
 
   const apiKey = getTmdbApiKey();
@@ -485,7 +510,7 @@ export async function hydrateSeedDramasFromTMDB(
   const uncached: ShowEntry[] = [];
   for (const show of dramaTargets) {
     const cached = getCachedTmdbDetails(show.title);
-    if (cached) {
+    if (cached && !force) {
       onHydrated(show.id, cached);
     } else {
       uncached.push(show);

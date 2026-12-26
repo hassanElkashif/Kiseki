@@ -18,7 +18,9 @@ import {
 } from '../utils/alerts';
 import {
   buildAniListOAuthUrl,
+  generateOAuthState,
   getEffectiveAniListClientId,
+  saveOAuthState,
 } from '../utils/anilistAuth';
 import {
   buildCustomWatchUrl,
@@ -86,10 +88,23 @@ export function SettingsModal({
               textClass: 'text-[#A1A1AA]',
             };
 
+  const persistToggle = (
+    patch: Partial<Pick<KisekiSettings, 'autoBackupEnabled' | 'desktopNotificationsEnabled'>>
+  ) => {
+    const next: KisekiSettings = {
+      ...draft,
+      ...patch,
+      customUrlTemplate: draft.customUrlTemplate.trim(),
+      anilistClientId: draft.anilistClientId.trim(),
+    };
+    setDraft(next);
+    onSaveSettings(next);
+  };
+
   const handleToggleDesktopNotifications = async () => {
     const nextEnabled = !draft.desktopNotificationsEnabled;
     if (!nextEnabled) {
-      setDraft((prev) => ({ ...prev, desktopNotificationsEnabled: false }));
+      persistToggle({ desktopNotificationsEnabled: false });
       return;
     }
 
@@ -97,18 +112,18 @@ export function SettingsModal({
     setPermission(currentPerm);
 
     if (currentPerm === 'unsupported') {
-      setDraft((prev) => ({ ...prev, desktopNotificationsEnabled: false }));
+      persistToggle({ desktopNotificationsEnabled: false });
       onNotify('Browser notifications are not supported here.');
       return;
     }
 
     if (currentPerm === 'granted') {
-      setDraft((prev) => ({ ...prev, desktopNotificationsEnabled: true }));
+      persistToggle({ desktopNotificationsEnabled: true });
       return;
     }
 
     if (currentPerm === 'denied') {
-      setDraft((prev) => ({ ...prev, desktopNotificationsEnabled: false }));
+      persistToggle({ desktopNotificationsEnabled: false });
       onNotify('Notifications are blocked in your browser settings.');
       return;
     }
@@ -117,15 +132,15 @@ export function SettingsModal({
       const result = await Notification.requestPermission();
       setPermission(result);
       if (result === 'granted') {
-        setDraft((prev) => ({ ...prev, desktopNotificationsEnabled: true }));
+        persistToggle({ desktopNotificationsEnabled: true });
         onNotify('Desktop notifications enabled');
       } else {
-        setDraft((prev) => ({ ...prev, desktopNotificationsEnabled: false }));
+        persistToggle({ desktopNotificationsEnabled: false });
         onNotify('Notification permission was not granted.');
       }
     } catch {
       setPermission(getBrowserNotificationPermission());
-      setDraft((prev) => ({ ...prev, desktopNotificationsEnabled: false }));
+      persistToggle({ desktopNotificationsEnabled: false });
     }
   };
 
@@ -362,10 +377,9 @@ export function SettingsModal({
             aria-checked={Boolean(draft.autoBackupEnabled)}
             aria-label="Backup Reminder / Auto-Export"
             onClick={() =>
-              setDraft((prev) => ({
-                ...prev,
-                autoBackupEnabled: !prev.autoBackupEnabled,
-              }))
+              persistToggle({
+                autoBackupEnabled: !draft.autoBackupEnabled,
+              })
             }
             className={`relative inline-flex h-6 w-11 shrink-0 items-center rounded-full border transition-colors duration-200 cursor-pointer focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[#A78BFA]/70 ${
               draft.autoBackupEnabled
@@ -518,20 +532,26 @@ export function SettingsModal({
                   className="flex-1 rounded-full bg-[#08080A] border border-white/[0.12] px-4 py-2 text-[12.5px] text-[#F4F4F5] placeholder:text-[#71717A] focus:outline-none focus:border-[#A78BFA]/70"
                 />
                 {oauthUrl ? (
-                  <a
-                    href={oauthUrl}
-                    onClick={() =>
+                  <button
+                    type="button"
+                    onClick={() => {
                       onSaveSettings({
                         ...draft,
                         customUrlTemplate: draft.customUrlTemplate.trim(),
                         anilistClientId: draft.anilistClientId.trim(),
-                      })
-                    }
-                    className="inline-flex items-center justify-center gap-1.5 rounded-full bg-[#F4F4F5] hover:bg-white text-[#08080A] px-4 py-2 text-[12px] font-semibold whitespace-nowrap shrink-0 transition-colors"
+                      });
+                      const stateNonce = generateOAuthState();
+                      saveOAuthState(stateNonce);
+                      const secureUrl = buildAniListOAuthUrl(effectiveClientId, stateNonce);
+                      if (secureUrl) {
+                        window.location.href = secureUrl;
+                      }
+                    }}
+                    className="inline-flex items-center justify-center gap-1.5 rounded-full bg-[#F4F4F5] hover:bg-white text-[#08080A] px-4 py-2 text-[12px] font-semibold whitespace-nowrap shrink-0 transition-colors cursor-pointer"
                   >
                     Connect AniList
                     <ExternalLink className="h-3.5 w-3.5" strokeWidth={1.8} />
-                  </a>
+                  </button>
                 ) : (
                   <span className="inline-flex items-center justify-center rounded-full border border-white/[0.08] bg-white/[0.03] px-4 py-2 text-[11.5px] text-[#71717A] whitespace-nowrap shrink-0">
                     Enter Client ID

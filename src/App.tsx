@@ -18,11 +18,14 @@ import {
 } from './utils/anilist';
 import {
   clearOAuthHashFromUrl,
-  extractAccessTokenFromHash,
+  consumeOAuthState,
+  extractOAuthCallbackFromHash,
   fetchAniListViewer,
+  isAniListAuthExpired,
   loadAniListAuth,
   saveAniListAuth,
   syncAniListMediaListEntry,
+  validateOAuthState,
 } from './utils/anilistAuth';
 import {
   hydrateSeedDramasFromTMDB,
@@ -124,6 +127,11 @@ export default function App() {
   );
   const hasMountedSaveRef = useRef(false);
   const suppressNextSaveActivityRef = useRef(false);
+  const stateRef = useRef<AppState>(state);
+
+  useEffect(() => {
+    stateRef.current = state;
+  }, [state]);
 
   const recordActivity = useCallback((kind: SyncActivityKind) => {
     const next: SyncActivity = { kind, atMs: Date.now() };
@@ -153,13 +161,20 @@ export default function App() {
     recordActivity('saved');
   }, [state, recordActivity]);
 
-  // Reflect localStorage updates from other browser tabs
+  // Reload archive state & settings when updated from another browser tab
   useEffect(() => {
     const onStorage = (e: StorageEvent) => {
       if (e.key === SYNC_ACTIVITY_STORAGE_KEY) {
         setLastActivity(loadSyncActivity());
-      } else if (e.key === 'kiseki_archive_v1' || e.key === 'kiseki_settings_v1') {
-        setLastActivity({ kind: 'saved', atMs: Date.now() });
+      } else if (e.key === 'kiseki_archive_v1') {
+        const reloaded = loadArchiveState();
+        stateRef.current = reloaded;
+        suppressNextSaveActivityRef.current = true;
+        setState(reloaded);
+        setLastActivity(loadSyncActivity() || { kind: 'saved', atMs: Date.now() });
+      } else if (e.key === 'kiseki_settings_v1') {
+        setSettings(loadSettings());
+        setLastActivity(loadSyncActivity() || { kind: 'saved', atMs: Date.now() });
       }
     };
     window.addEventListener('storage', onStorage);
@@ -177,21 +192,36 @@ export default function App() {
     }, 2600);
   }, []);
 
+  // Clear expired stored AniList OAuth token cleanly on startup
+  useEffect(() => {
+    if (!aniListAuth || !isAniListAuthExpired(aniListAuth)) return;
+    saveAniListAuth(null);
+    setAniListAuth(null);
+    flashToast('AniList session expired — reconnect in Settings.');
+  }, [aniListAuth, flashToast]);
+
   // Capture AniList Implicit Grant OAuth token from URL hash fragment on mount
   useEffect(() => {
-    const token = extractAccessTokenFromHash(window.location.hash);
-    if (!token) return;
+    const callback = extractOAuthCallbackFromHash(window.location.hash);
+    if (!callback) return;
     clearOAuthHashFromUrl();
 
+    const expectedState = consumeOAuthState();
+    if (!validateOAuthState(expectedState, callback.state)) {
+      flashToast('AniList sign-in rejected — invalid OAuth state. Try connecting again.');
+      return;
+    }
+
     const provisional: AniListAuthState = {
-      token,
+      token: callback.token,
       user: null,
       connectedAt: new Date().toISOString().slice(0, 10),
+      expiresAt: callback.expiresAt ?? undefined,
     };
     setAniListAuth(provisional);
     saveAniListAuth(provisional);
 
-    void fetchAniListViewer(token).then((viewer) => {
+    void fetchAniListViewer(callback.token).then((viewer) => {
       if (!viewer) {
         saveAniListAuth(null);
         setAniListAuth(null);
@@ -199,9 +229,10 @@ export default function App() {
         return;
       }
       const verified: AniListAuthState = {
-        token,
+        token: callback.token,
         user: viewer,
         connectedAt: new Date().toISOString().slice(0, 10),
+        expiresAt: callback.expiresAt ?? undefined,
       };
       setAniListAuth(verified);
       saveAniListAuth(verified);
@@ -564,37 +595,37 @@ export default function App() {
 
   const handleStepEpisode = useCallback(
     (showId: string, delta: number) => {
+      const prev = stateRef.current;
       let completedTitle: string | null = null;
       let syncedEntry: ShowEntry | null = null;
       const todayIso = new Date().toISOString().slice(0, 10);
+      let incrementedStreak = prev.streakDays;
+      let nextLogDate = prev.lastLogDate;
 
-      setState((prev) => {
-        let incrementedStreak = prev.streakDays;
-        let nextLogDate = prev.lastLogDate;
-
-        const nextShows = prev.shows.map((show) => {
-          if (show.id !== showId) return show;
-          const res = stepEpisode(show, delta, todayIso);
-          if (res.justCompleted) {
-            completedTitle = show.title;
-          }
-          if (delta > 0 && res.show.episodesWatched > show.episodesWatched && prev.lastLogDate !== todayIso) {
-            incrementedStreak += 1;
-            nextLogDate = todayIso;
-          }
-          if (res.show.episodesWatched !== show.episodesWatched) {
-            syncedEntry = res.show;
-          }
-          return res.show;
-        });
-
-        return {
-          ...prev,
-          shows: nextShows,
-          streakDays: incrementedStreak,
-          lastLogDate: nextLogDate,
-        };
+      const nextShows = prev.shows.map((show) => {
+        if (show.id !== showId) return show;
+        const res = stepEpisode(show, delta, todayIso);
+        if (res.justCompleted) {
+          completedTitle = show.title;
+        }
+        if (delta > 0 && res.show.episodesWatched > show.episodesWatched && prev.lastLogDate !== todayIso) {
+          incrementedStreak += 1;
+          nextLogDate = todayIso;
+        }
+        if (res.show.episodesWatched !== show.episodesWatched) {
+          syncedEntry = res.show;
+        }
+        return res.show;
       });
+
+      const nextState: AppState = {
+        ...prev,
+        shows: nextShows,
+        streakDays: incrementedStreak,
+        lastLogDate: nextLogDate,
+      };
+      stateRef.current = nextState;
+      setState(nextState);
 
       if (completedTitle) {
         setRecentPulseId(showId);
@@ -614,30 +645,34 @@ export default function App() {
 
   const handleUpdateStatus = useCallback(
     (showId: string, status: WatchStatus) => {
+      const prev = stateRef.current;
       let syncedEntry: ShowEntry | null = null;
       let movedIntoActive: ShowEntry | null = null;
       const todayIso = new Date().toISOString().slice(0, 10);
-      setState((prev) => ({
-        ...prev,
-        shows: prev.shows.map((show) => {
-          if (show.id !== showId) return show;
-          const nextWatched =
-            status === 'completed' ? show.totalEpisodes : show.episodesWatched;
-          const next: ShowEntry = {
-            ...show,
-            status,
-            episodesWatched: nextWatched,
-            lastUpdated: todayIso,
-          };
-          syncedEntry = next;
-          const wasActive = show.status === 'watching' || show.status === 'planned';
-          const isNowActive = status === 'watching' || status === 'planned';
-          if (isNowActive && !wasActive) {
-            movedIntoActive = next;
-          }
-          return next;
-        }),
-      }));
+
+      const nextShows = prev.shows.map((show) => {
+        if (show.id !== showId) return show;
+        const nextWatched =
+          status === 'completed' ? show.totalEpisodes : show.episodesWatched;
+        const next: ShowEntry = {
+          ...show,
+          status,
+          episodesWatched: nextWatched,
+          lastUpdated: todayIso,
+        };
+        syncedEntry = next;
+        const wasActive = show.status === 'watching' || show.status === 'planned';
+        const isNowActive = status === 'watching' || status === 'planned';
+        if (isNowActive && !wasActive) {
+          movedIntoActive = next;
+        }
+        return next;
+      });
+
+      const nextState: AppState = { ...prev, shows: nextShows };
+      stateRef.current = nextState;
+      setState(nextState);
+
       if (syncedEntry) {
         markUserEdit();
         syncShowToAniListIfLinked(syncedEntry);
@@ -652,16 +687,20 @@ export default function App() {
 
   const handleUpdateScore = useCallback(
     (showId: string, score: number) => {
+      const prev = stateRef.current;
       let syncedEntry: ShowEntry | null = null;
-      setState((prev) => ({
-        ...prev,
-        shows: prev.shows.map((show) => {
-          if (show.id !== showId) return show;
-          const next: ShowEntry = { ...show, rating: score };
-          syncedEntry = next;
-          return next;
-        }),
-      }));
+
+      const nextShows = prev.shows.map((show) => {
+        if (show.id !== showId) return show;
+        const next: ShowEntry = { ...show, rating: score };
+        syncedEntry = next;
+        return next;
+      });
+
+      const nextState: AppState = { ...prev, shows: nextShows };
+      stateRef.current = nextState;
+      setState(nextState);
+
       if (syncedEntry) {
         markUserEdit();
         syncShowToAniListIfLinked(syncedEntry);
@@ -675,23 +714,27 @@ export default function App() {
       showId: string,
       patch: Partial<Pick<ShowEntry, 'imdbId' | 'tmdbId' | 'trailer' | 'watchProviders'>>
     ) => {
+      const prev = stateRef.current;
       let needsRadarFetch: ShowEntry | null = null;
-      setState((prev) => ({
-        ...prev,
-        shows: prev.shows.map((show) => {
-          if (show.id !== showId) return show;
-          const next = { ...show, ...patch };
-          if (
-            patch.tmdbId &&
-            !show.tmdbId &&
-            (next.kind === 'K-Drama' || next.kind === 'C-Drama') &&
-            (next.status === 'watching' || next.status === 'planned')
-          ) {
-            needsRadarFetch = next;
-          }
-          return next;
-        }),
-      }));
+
+      const nextShows = prev.shows.map((show) => {
+        if (show.id !== showId) return show;
+        const next = { ...show, ...patch };
+        if (
+          patch.tmdbId &&
+          !show.tmdbId &&
+          (next.kind === 'K-Drama' || next.kind === 'C-Drama') &&
+          (next.status === 'watching' || next.status === 'planned')
+        ) {
+          needsRadarFetch = next;
+        }
+        return next;
+      });
+
+      const nextState: AppState = { ...prev, shows: nextShows };
+      stateRef.current = nextState;
+      setState(nextState);
+
       if (needsRadarFetch) {
         failedRadarCooldownRef.current.delete(showId);
         void fetchAiringForShows([needsRadarFetch]);
@@ -784,30 +827,30 @@ export default function App() {
 
   const handleCreateShow = useCallback(
     (entry: ShowEntry) => {
-      let alreadyExists = false;
-      setState((prev) => {
-        if (
-          (entry.anilistId && prev.shows.some((s) => s.anilistId === entry.anilistId)) ||
-          (entry.tmdbId && prev.shows.some((s) => s.tmdbId === entry.tmdbId))
-        ) {
-          alreadyExists = true;
-          return prev;
-        }
-        return {
-          ...prev,
-          shows: [entry, ...prev.shows].map((s, idx) => ({ ...s, index: idx + 1 })),
-        };
-      });
+      const prev = stateRef.current;
+      const alreadyExists = Boolean(
+        (entry.anilistId && prev.shows.some((s) => s.anilistId === entry.anilistId)) ||
+        (entry.tmdbId && prev.shows.some((s) => s.tmdbId === entry.tmdbId))
+      );
+
       if (alreadyExists) {
         flashToast(`Already in archive · ${entry.title}`);
-      } else {
-        markUserEdit();
-        flashToast(`Pinned · ${entry.title}`);
-        setActiveView('board');
-        if (entry.status === 'watching' || entry.status === 'planned') {
-          failedRadarCooldownRef.current.delete(entry.id);
-          void fetchAiringForShows([entry]);
-        }
+        return;
+      }
+
+      const nextState: AppState = {
+        ...prev,
+        shows: [entry, ...prev.shows].map((s, idx) => ({ ...s, index: idx + 1 })),
+      };
+      stateRef.current = nextState;
+      setState(nextState);
+
+      markUserEdit();
+      flashToast(`Pinned · ${entry.title}`);
+      setActiveView('board');
+      if (entry.status === 'watching' || entry.status === 'planned') {
+        failedRadarCooldownRef.current.delete(entry.id);
+        void fetchAiringForShows([entry]);
       }
     },
     [flashToast, fetchAiringForShows, markUserEdit]
