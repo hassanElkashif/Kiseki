@@ -256,7 +256,7 @@ export function extractTopGenresFromLists(genreLists: Array<string[] | undefined
 
 const ROAST_BY_MOOD: Record<MoodStampId, string[]> = {
   'melancholic-rain': [
-    'You treat fictional grief like a weighted blanket and call it "pacing."',
+    "You treat fictional grief like a weighted blanket and call it 'pacing.'",
     'Half your watchlist requires tissues and a 2am stare at the ceiling.',
   ],
   'slow-burn-yearning': [
@@ -273,7 +273,7 @@ const ROAST_BY_MOOD: Record<MoodStampId, string[]> = {
   ],
   'mind-bender': [
     'You do not enjoy a show unless it gaslights you for six episodes straight.',
-    'You call every confusing twist "layered" and trust zero narrators.',
+    "You call every confusing twist 'layered' and trust zero narrators.",
   ],
 };
 
@@ -287,7 +287,7 @@ export function generateTasteRoast(
   const g2 = topGenres[1]?.toLowerCase() || '';
 
   if (split.animePercent >= 95 && totalEpisodes >= 500) {
-    return `${totalEpisodes.toLocaleString()} episodes deep and still swearing "one more before bed."`;
+    return `${totalEpisodes.toLocaleString()} episodes deep and still swearing 'one more before bed.'`;
   }
   if (split.dramaPercent >= 75) {
     return 'Subscribed to slow glances, rain umbrellas, and dangerously good OSTs.';
@@ -378,7 +378,7 @@ export function buildSoulCardDataFromShows(
     topGenres,
     topTitles,
     roastLine,
-    shareUrl: 'kiseki.archive',
+    shareUrl: 'kiseki-sandy.vercel.app',
   };
 }
 
@@ -458,7 +458,7 @@ export function buildSoulCardDataFromAniList(
     topGenres,
     topTitles,
     roastLine: generateTasteRoast(firstMood.id, topGenres, split, totalEpisodesWatched),
-    shareUrl: `anilist.co/user/${userName.replace(/^@/, '')}`,
+    shareUrl: 'kiseki-sandy.vercel.app',
   };
 }
 
@@ -508,7 +508,7 @@ export function buildSoulCardDataFromPicks(picks: QuickPickPreset[]): SoulCardDa
     topGenres,
     topTitles,
     roastLine: generateTasteRoast(firstMood.id, topGenres, split, totalEpisodesWatched),
-    shareUrl: 'kiseki.archive',
+    shareUrl: 'kiseki-sandy.vercel.app',
   };
 }
 

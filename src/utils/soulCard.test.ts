@@ -51,3 +51,39 @@ test('generateTasteRoast responds to heavy drama split', () => {
   );
   assert.match(roast, /OSTs|umbrellas|glances/i);
 });
+
+test('roast strings avoid inner double quotes and cards use kiseki-sandy.vercel.app', () => {
+  const bingeRoast = generateTasteRoast(
+    'neon-adrenaline',
+    ['Action'],
+    { animeCount: 10, dramaCount: 0, animePercent: 100, dramaPercent: 0 },
+    600
+  );
+  assert.equal(bingeRoast.includes('"'), false);
+  assert.match(bingeRoast, /'one more before bed\.'/);
+
+  const card = buildSoulCardDataFromShows(INITIAL_SHOWS, 'Hassan');
+  assert.equal(card.roastLine.includes('"'), false);
+  assert.equal(card.shareUrl, 'kiseki-sandy.vercel.app');
+});
+
+test('appendCorsCacheBuster appends kiseki_cors=1 to remote HTTP(S) URLs only', async () => {
+  const { appendCorsCacheBuster, KISEKI_SHARE_HOST } = await import('./canvasCards');
+  assert.equal(KISEKI_SHARE_HOST, 'kiseki-sandy.vercel.app');
+  assert.equal(
+    appendCorsCacheBuster('https://s4.anilist.co/file/cover.jpg'),
+    'https://s4.anilist.co/file/cover.jpg?kiseki_cors=1'
+  );
+  assert.equal(
+    appendCorsCacheBuster('https://image.tmdb.org/t/p/w780/poster.jpg?w=780'),
+    'https://image.tmdb.org/t/p/w780/poster.jpg?w=780&kiseki_cors=1'
+  );
+  assert.equal(
+    appendCorsCacheBuster('/src/assets/images/local.jpg'),
+    '/src/assets/images/local.jpg'
+  );
+  assert.equal(
+    appendCorsCacheBuster('data:image/png;base64,abc'),
+    'data:image/png;base64,abc'
+  );
+});
