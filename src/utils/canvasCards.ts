@@ -3,6 +3,7 @@ import type { TasteClashResult } from './tasteClash';
 
 export const CARD_WIDTH = 1080;
 export const CARD_HEIGHT = 1350;
+export const KISEKI_SHARE_HOST = 'kiseki-sandy.vercel.app';
 
 const FONT_SERIF = '"Instrument Serif", Georgia, serif';
 const FONT_SANS = '"Plus Jakarta Sans", system-ui, -apple-system, sans-serif';
@@ -20,6 +21,22 @@ async function waitForFonts(): Promise<void> {
   }
 }
 
+export function appendCorsCacheBuster(url: string): string {
+  try {
+    const parsed = new URL(url);
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+      return url;
+    }
+    if (typeof window !== 'undefined' && parsed.origin === window.location.origin) {
+      return url;
+    }
+    parsed.searchParams.set('kiseki_cors', '1');
+    return parsed.toString();
+  } catch {
+    return url;
+  }
+}
+
 function resolveCanvasSafeImageUrl(imageUrl?: string, fallbackImageUrl?: string): string | undefined {
   if (imageUrl && imageUrl.trim().length > 0) return imageUrl.trim();
   if (fallbackImageUrl && fallbackImageUrl.trim().length > 0) return fallbackImageUrl.trim();
@@ -30,6 +47,7 @@ function loadCorsImage(url?: string, timeoutMs = 4000): Promise<HTMLImageElement
   if (!url || typeof Image === 'undefined') {
     return Promise.resolve(null);
   }
+  const corsUrl = appendCorsCacheBuster(url);
   return new Promise((resolve) => {
     const img = new Image();
     let settled = false;
@@ -49,7 +67,7 @@ function loadCorsImage(url?: string, timeoutMs = 4000): Promise<HTMLImageElement
       else finish(null);
     };
     img.onerror = () => finish(null);
-    img.src = url;
+    img.src = corsUrl;
   });
 }
 
@@ -437,7 +455,7 @@ export async function renderSoulCardCanvas(
   ctx.fillText(card.sourceLabel.toUpperCase(), pad, CARD_HEIGHT - 58);
 
   ctx.textAlign = 'right';
-  ctx.fillText(card.shareUrl.toUpperCase(), CARD_WIDTH - pad, CARD_HEIGHT - 58);
+  ctx.fillText(KISEKI_SHARE_HOST, CARD_WIDTH - pad, CARD_HEIGHT - 58);
 }
 
 export async function renderTasteClashCanvas(
@@ -647,7 +665,7 @@ export async function renderTasteClashCanvas(
   ctx.textAlign = 'left';
   ctx.fillText('ANILIST PUBLIC COMPARISON', pad, CARD_HEIGHT - 56);
   ctx.textAlign = 'right';
-  ctx.fillText('KISEKI.ARCHIVE', CARD_WIDTH - pad, CARD_HEIGHT - 56);
+  ctx.fillText(KISEKI_SHARE_HOST, CARD_WIDTH - pad, CARD_HEIGHT - 56);
 }
 
 export async function downloadCanvasAsPng(
