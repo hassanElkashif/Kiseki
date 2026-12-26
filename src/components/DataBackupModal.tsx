@@ -229,7 +229,7 @@ export function DataBackupModal({
       summary.updated > 0 ? `, updated ${summary.updated}` : '';
     const skippedPart =
       summary.skipped > 0
-        ? ` · ${summary.skipped} dropped/unsupported skipped`
+        ? ` · ${summary.skipped} unsupported skipped`
         : '';
 
     setAniListSummary({
@@ -528,8 +528,8 @@ export function DataBackupModal({
                   No login or API key needed — pulls public anime lists directly from AniList.
                 </p>
                 <p className="kiseki-mono text-[10px] uppercase tracking-[0.12em] text-[#9CA3AF]">
-                  Current → Watching · Completed → Completed · Planning / Paused → Backlog ·
-                  Dropped skipped
+                  Current / Repeating → Watching · Completed → Completed · Planning → Backlog ·
+                  Paused → Paused · Dropped → Dropped
                 </p>
               </div>
             </form>

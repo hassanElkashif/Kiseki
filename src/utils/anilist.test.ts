@@ -11,6 +11,7 @@ import {
   mapAniListToNewShow,
   mapAniListToShowUpdate,
   mergeAniListCollectionIntoShows,
+  shouldHydrateAnime,
   type AniListCollectionEntry,
 } from './anilist';
 
@@ -61,10 +62,52 @@ test('mapAniListToShowUpdate preserves fallback image and binds live AniList met
   assert.equal(updated.bannerUrl, SAMPLE_MEDIA.bannerImage);
   assert.equal(updated.accentColor, '#93c5fd');
   assert.equal(updated.totalEpisodes, 28);
-  assert.equal(updated.rating, 9.1);
+  assert.equal(updated.rating, frieren.rating); // preserves existing user rating
   assert.equal(updated.studio, 'MADHOUSE');
   assert.equal(updated.originalTitle, '葬送のフリーレン');
   assert.deepEqual(updated.genres, ['Adventure', 'Drama', 'Fantasy']);
+});
+
+test('mapAniListToShowUpdate preserves paused/dropped status, fills missing rating, and skips already hydrated anime', () => {
+  const frieren = INITIAL_SHOWS.find((s) => s.id === 'frieren')!;
+
+  const paused = mapAniListToShowUpdate(
+    { ...frieren, status: 'paused', episodesWatched: 10, rating: 8.4 },
+    SAMPLE_MEDIA
+  );
+  assert.equal(paused.status, 'paused');
+  assert.equal(paused.rating, 8.4);
+
+  const dropped = mapAniListToShowUpdate(
+    { ...frieren, status: 'dropped', episodesWatched: 28, rating: 3.5 },
+    SAMPLE_MEDIA
+  );
+  assert.equal(dropped.status, 'dropped');
+  assert.equal(dropped.rating, 3.5);
+
+  const unrated = mapAniListToShowUpdate(
+    { ...frieren, status: 'watching', episodesWatched: 28, rating: 0 },
+    SAMPLE_MEDIA
+  );
+  assert.equal(unrated.status, 'completed'); // legitimate transition from episode count
+  assert.equal(unrated.rating, 9.1); // fills public score only when unset
+
+  assert.equal(
+    shouldHydrateAnime({ ...frieren, anilistId: 154587, imageUrl: 'https://img.example/a.jpg' }),
+    false
+  );
+  assert.equal(
+    shouldHydrateAnime({ ...frieren, anilistId: 154587, imageUrl: 'https://img.example/a.jpg' }, true),
+    true
+  );
+  assert.equal(
+    shouldHydrateAnime({ ...frieren, anilistId: 154587, imageUrl: '' }),
+    true
+  );
+  assert.equal(
+    shouldHydrateAnime({ ...frieren, anilistId: 999, imageUrl: 'https://img.example/a.jpg' }),
+    true // mismatched pinned seed ID
+  );
 });
 
 test('mapAniListToNewShow builds a valid pinned show entry from live AniList response', () => {

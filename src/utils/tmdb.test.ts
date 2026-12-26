@@ -8,6 +8,7 @@ import {
   mapTmdbToShowUpdate,
   pickBestTextlessImage,
   pickBestTmdbMatch,
+  shouldHydrateDrama,
 } from './tmdb';
 
 const BASE_DRAMA: ShowEntry = {
@@ -106,8 +107,42 @@ test('mapTmdbToShowUpdate preserves fallback image and binds live TMDB metadata'
   assert.equal(updated.bannerUrl, 'https://image.tmdb.org/t/p/w1280/backdrop.jpg');
   assert.equal(updated.fallbackImageUrl, '/src/assets/images/cinema_encounter_1798103644253.jpg');
   assert.equal(updated.totalEpisodes, 16);
-  assert.equal(updated.rating, 7.9);
+  assert.equal(updated.rating, 8.1); // preserves existing user rating
   assert.equal(updated.synopsis, 'A politician daughter meets a free-spirited young man in Havana.');
+
+  const paused = mapTmdbToShowUpdate(
+    { ...BASE_DRAMA, status: 'paused', episodesWatched: 6, rating: 7.2 },
+    details
+  );
+  assert.equal(paused.status, 'paused');
+  assert.equal(paused.rating, 7.2);
+
+  const dropped = mapTmdbToShowUpdate(
+    { ...BASE_DRAMA, status: 'dropped', episodesWatched: 16, rating: 2.0 },
+    details
+  );
+  assert.equal(dropped.status, 'dropped');
+  assert.equal(dropped.rating, 2.0);
+
+  const unrated = mapTmdbToShowUpdate(
+    { ...BASE_DRAMA, status: 'watching', episodesWatched: 16, rating: 0 },
+    details
+  );
+  assert.equal(unrated.status, 'completed');
+  assert.equal(unrated.rating, 7.9);
+
+  assert.equal(
+    shouldHydrateDrama({ ...BASE_DRAMA, tmdbId: 82580, imageUrl: 'https://img.example/d.jpg' }),
+    false
+  );
+  assert.equal(
+    shouldHydrateDrama({ ...BASE_DRAMA, tmdbId: 82580, imageUrl: 'https://img.example/d.jpg' }, true),
+    true
+  );
+  assert.equal(
+    shouldHydrateDrama({ ...BASE_DRAMA, tmdbId: 82580, imageUrl: '' }),
+    true
+  );
 });
 
 test('mapTmdbToNewShow infers drama kind and builds valid pinned ShowEntry', () => {

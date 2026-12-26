@@ -18,11 +18,14 @@ import {
 } from './utils/anilist';
 import {
   clearOAuthHashFromUrl,
-  extractAccessTokenFromHash,
+  consumeOAuthState,
+  extractOAuthCallbackFromHash,
   fetchAniListViewer,
+  isAniListAuthExpired,
   loadAniListAuth,
   saveAniListAuth,
   syncAniListMediaListEntry,
+  validateOAuthState,
 } from './utils/anilistAuth';
 import {
   hydrateSeedDramasFromTMDB,
@@ -75,8 +78,7 @@ import type {
   WatchStatus,
 } from './types';
 import { BoardView } from './components/BoardView';
-import { CsvImportModal } from './components/CsvImportModal';
-import { DataBackupModal } from './components/DataBackupModal';
+import { DataBackupModal, type BackupModalTab } from './components/DataBackupModal';
 import { GachaModal } from './components/GachaModal';
 import { PinModal } from './components/PinModal';
 import { PlayerModal } from './components/PlayerModal';
@@ -100,8 +102,8 @@ export default function App() {
 
   const [selectedShowId, setSelectedShowId] = useState<string | null>(null);
   const [isPinOpen, setIsPinOpen] = useState(false);
-  const [isCsvOpen, setIsCsvOpen] = useState(false);
   const [isBackupOpen, setIsBackupOpen] = useState(false);
+  const [backupInitialTab, setBackupInitialTab] = useState<BackupModalTab>('backup');
   const [isSettingsOpen, setIsSettingsOpen] = useState(false);
   const [isGachaOpen, setIsGachaOpen] = useState(false);
   const [isTonightsPickOpen, setIsTonightsPickOpen] = useState(false);
@@ -124,6 +126,11 @@ export default function App() {
   );
   const hasMountedSaveRef = useRef(false);
   const suppressNextSaveActivityRef = useRef(false);
+  const stateRef = useRef<AppState>(state);
+
+  useEffect(() => {
+    stateRef.current = state;
+  }, [state]);
 
   const recordActivity = useCallback((kind: SyncActivityKind) => {
     const next: SyncActivity = { kind, atMs: Date.now() };
@@ -153,13 +160,20 @@ export default function App() {
     recordActivity('saved');
   }, [state, recordActivity]);
 
-  // Reflect localStorage updates from other browser tabs
+  // Reload archive state & settings when updated from another browser tab
   useEffect(() => {
     const onStorage = (e: StorageEvent) => {
       if (e.key === SYNC_ACTIVITY_STORAGE_KEY) {
         setLastActivity(loadSyncActivity());
-      } else if (e.key === 'kiseki_archive_v1' || e.key === 'kiseki_settings_v1') {
-        setLastActivity({ kind: 'saved', atMs: Date.now() });
+      } else if (e.key === 'kiseki_archive_v1') {
+        const reloaded = loadArchiveState();
+        stateRef.current = reloaded;
+        suppressNextSaveActivityRef.current = true;
+        setState(reloaded);
+        setLastActivity(loadSyncActivity() || { kind: 'saved', atMs: Date.now() });
+      } else if (e.key === 'kiseki_settings_v1') {
+        setSettings(loadSettings());
+        setLastActivity(loadSyncActivity() || { kind: 'saved', atMs: Date.now() });
       }
     };
     window.addEventListener('storage', onStorage);
@@ -177,21 +191,36 @@ export default function App() {
     }, 2600);
   }, []);
 
+  // Clear expired stored AniList OAuth token cleanly on startup
+  useEffect(() => {
+    if (!aniListAuth || !isAniListAuthExpired(aniListAuth)) return;
+    saveAniListAuth(null);
+    setAniListAuth(null);
+    flashToast('AniList session expired — reconnect in Settings.');
+  }, [aniListAuth, flashToast]);
+
   // Capture AniList Implicit Grant OAuth token from URL hash fragment on mount
   useEffect(() => {
-    const token = extractAccessTokenFromHash(window.location.hash);
-    if (!token) return;
+    const callback = extractOAuthCallbackFromHash(window.location.hash);
+    if (!callback) return;
     clearOAuthHashFromUrl();
 
+    const expectedState = consumeOAuthState();
+    if (!validateOAuthState(expectedState, callback.state)) {
+      flashToast('AniList sign-in rejected — invalid OAuth state. Try connecting again.');
+      return;
+    }
+
     const provisional: AniListAuthState = {
-      token,
+      token: callback.token,
       user: null,
       connectedAt: new Date().toISOString().slice(0, 10),
+      expiresAt: callback.expiresAt ?? undefined,
     };
     setAniListAuth(provisional);
     saveAniListAuth(provisional);
 
-    void fetchAniListViewer(token).then((viewer) => {
+    void fetchAniListViewer(callback.token).then((viewer) => {
       if (!viewer) {
         saveAniListAuth(null);
         setAniListAuth(null);
@@ -199,9 +228,10 @@ export default function App() {
         return;
       }
       const verified: AniListAuthState = {
-        token,
+        token: callback.token,
         user: viewer,
         connectedAt: new Date().toISOString().slice(0, 10),
+        expiresAt: callback.expiresAt ?? undefined,
       };
       setAniListAuth(verified);
       saveAniListAuth(verified);
@@ -564,37 +594,37 @@ export default function App() {
 
   const handleStepEpisode = useCallback(
     (showId: string, delta: number) => {
+      const prev = stateRef.current;
       let completedTitle: string | null = null;
       let syncedEntry: ShowEntry | null = null;
       const todayIso = new Date().toISOString().slice(0, 10);
+      let incrementedStreak = prev.streakDays;
+      let nextLogDate = prev.lastLogDate;
 
-      setState((prev) => {
-        let incrementedStreak = prev.streakDays;
-        let nextLogDate = prev.lastLogDate;
-
-        const nextShows = prev.shows.map((show) => {
-          if (show.id !== showId) return show;
-          const res = stepEpisode(show, delta, todayIso);
-          if (res.justCompleted) {
-            completedTitle = show.title;
-          }
-          if (delta > 0 && res.show.episodesWatched > show.episodesWatched && prev.lastLogDate !== todayIso) {
-            incrementedStreak += 1;
-            nextLogDate = todayIso;
-          }
-          if (res.show.episodesWatched !== show.episodesWatched) {
-            syncedEntry = res.show;
-          }
-          return res.show;
-        });
-
-        return {
-          ...prev,
-          shows: nextShows,
-          streakDays: incrementedStreak,
-          lastLogDate: nextLogDate,
-        };
+      const nextShows = prev.shows.map((show) => {
+        if (show.id !== showId) return show;
+        const res = stepEpisode(show, delta, todayIso);
+        if (res.justCompleted) {
+          completedTitle = show.title;
+        }
+        if (delta > 0 && res.show.episodesWatched > show.episodesWatched && prev.lastLogDate !== todayIso) {
+          incrementedStreak += 1;
+          nextLogDate = todayIso;
+        }
+        if (res.show.episodesWatched !== show.episodesWatched) {
+          syncedEntry = res.show;
+        }
+        return res.show;
       });
+
+      const nextState: AppState = {
+        ...prev,
+        shows: nextShows,
+        streakDays: incrementedStreak,
+        lastLogDate: nextLogDate,
+      };
+      stateRef.current = nextState;
+      setState(nextState);
 
       if (completedTitle) {
         setRecentPulseId(showId);
@@ -614,30 +644,34 @@ export default function App() {
 
   const handleUpdateStatus = useCallback(
     (showId: string, status: WatchStatus) => {
+      const prev = stateRef.current;
       let syncedEntry: ShowEntry | null = null;
       let movedIntoActive: ShowEntry | null = null;
       const todayIso = new Date().toISOString().slice(0, 10);
-      setState((prev) => ({
-        ...prev,
-        shows: prev.shows.map((show) => {
-          if (show.id !== showId) return show;
-          const nextWatched =
-            status === 'completed' ? show.totalEpisodes : show.episodesWatched;
-          const next: ShowEntry = {
-            ...show,
-            status,
-            episodesWatched: nextWatched,
-            lastUpdated: todayIso,
-          };
-          syncedEntry = next;
-          const wasActive = show.status === 'watching' || show.status === 'planned';
-          const isNowActive = status === 'watching' || status === 'planned';
-          if (isNowActive && !wasActive) {
-            movedIntoActive = next;
-          }
-          return next;
-        }),
-      }));
+
+      const nextShows = prev.shows.map((show) => {
+        if (show.id !== showId) return show;
+        const nextWatched =
+          status === 'completed' ? show.totalEpisodes : show.episodesWatched;
+        const next: ShowEntry = {
+          ...show,
+          status,
+          episodesWatched: nextWatched,
+          lastUpdated: todayIso,
+        };
+        syncedEntry = next;
+        const wasActive = show.status === 'watching' || show.status === 'planned';
+        const isNowActive = status === 'watching' || status === 'planned';
+        if (isNowActive && !wasActive) {
+          movedIntoActive = next;
+        }
+        return next;
+      });
+
+      const nextState: AppState = { ...prev, shows: nextShows };
+      stateRef.current = nextState;
+      setState(nextState);
+
       if (syncedEntry) {
         markUserEdit();
         syncShowToAniListIfLinked(syncedEntry);
@@ -652,16 +686,20 @@ export default function App() {
 
   const handleUpdateScore = useCallback(
     (showId: string, score: number) => {
+      const prev = stateRef.current;
       let syncedEntry: ShowEntry | null = null;
-      setState((prev) => ({
-        ...prev,
-        shows: prev.shows.map((show) => {
-          if (show.id !== showId) return show;
-          const next: ShowEntry = { ...show, rating: score };
-          syncedEntry = next;
-          return next;
-        }),
-      }));
+
+      const nextShows = prev.shows.map((show) => {
+        if (show.id !== showId) return show;
+        const next: ShowEntry = { ...show, rating: score };
+        syncedEntry = next;
+        return next;
+      });
+
+      const nextState: AppState = { ...prev, shows: nextShows };
+      stateRef.current = nextState;
+      setState(nextState);
+
       if (syncedEntry) {
         markUserEdit();
         syncShowToAniListIfLinked(syncedEntry);
@@ -675,23 +713,27 @@ export default function App() {
       showId: string,
       patch: Partial<Pick<ShowEntry, 'imdbId' | 'tmdbId' | 'trailer' | 'watchProviders'>>
     ) => {
+      const prev = stateRef.current;
       let needsRadarFetch: ShowEntry | null = null;
-      setState((prev) => ({
-        ...prev,
-        shows: prev.shows.map((show) => {
-          if (show.id !== showId) return show;
-          const next = { ...show, ...patch };
-          if (
-            patch.tmdbId &&
-            !show.tmdbId &&
-            (next.kind === 'K-Drama' || next.kind === 'C-Drama') &&
-            (next.status === 'watching' || next.status === 'planned')
-          ) {
-            needsRadarFetch = next;
-          }
-          return next;
-        }),
-      }));
+
+      const nextShows = prev.shows.map((show) => {
+        if (show.id !== showId) return show;
+        const next = { ...show, ...patch };
+        if (
+          patch.tmdbId &&
+          !show.tmdbId &&
+          (next.kind === 'K-Drama' || next.kind === 'C-Drama') &&
+          (next.status === 'watching' || next.status === 'planned')
+        ) {
+          needsRadarFetch = next;
+        }
+        return next;
+      });
+
+      const nextState: AppState = { ...prev, shows: nextShows };
+      stateRef.current = nextState;
+      setState(nextState);
+
       if (needsRadarFetch) {
         failedRadarCooldownRef.current.delete(showId);
         void fetchAiringForShows([needsRadarFetch]);
@@ -784,77 +826,89 @@ export default function App() {
 
   const handleCreateShow = useCallback(
     (entry: ShowEntry) => {
-      let alreadyExists = false;
-      setState((prev) => {
-        if (
-          (entry.anilistId && prev.shows.some((s) => s.anilistId === entry.anilistId)) ||
-          (entry.tmdbId && prev.shows.some((s) => s.tmdbId === entry.tmdbId))
-        ) {
-          alreadyExists = true;
-          return prev;
-        }
-        return {
-          ...prev,
-          shows: [entry, ...prev.shows].map((s, idx) => ({ ...s, index: idx + 1 })),
-        };
-      });
+      const prev = stateRef.current;
+      const alreadyExists = Boolean(
+        (entry.anilistId && prev.shows.some((s) => s.anilistId === entry.anilistId)) ||
+        (entry.tmdbId && prev.shows.some((s) => s.tmdbId === entry.tmdbId))
+      );
+
       if (alreadyExists) {
         flashToast(`Already in archive · ${entry.title}`);
-      } else {
-        markUserEdit();
-        flashToast(`Pinned · ${entry.title}`);
-        setActiveView('board');
-        if (entry.status === 'watching' || entry.status === 'planned') {
-          failedRadarCooldownRef.current.delete(entry.id);
-          void fetchAiringForShows([entry]);
-        }
+        return;
+      }
+
+      const nextState: AppState = {
+        ...prev,
+        shows: [entry, ...prev.shows].map((s, idx) => ({ ...s, index: idx + 1 })),
+      };
+      stateRef.current = nextState;
+      setState(nextState);
+
+      markUserEdit();
+      flashToast(`Pinned · ${entry.title}`);
+      setActiveView('board');
+      if (entry.status === 'watching' || entry.status === 'planned') {
+        failedRadarCooldownRef.current.delete(entry.id);
+        void fetchAiringForShows([entry]);
       }
     },
     [flashToast, fetchAiringForShows, markUserEdit]
   );
 
+  const openDataBackup = useCallback((tab: BackupModalTab = 'backup') => {
+    setBackupInitialTab(tab);
+    setIsBackupOpen(true);
+  }, []);
+
   const handleImportCsvRows = useCallback(
     (rows: CsvPreviewRow[]) => {
       if (rows.length === 0) return;
+      const prev = stateRef.current;
       const todayIso = new Date().toISOString().slice(0, 10);
+      const existingTitles = new Set(prev.shows.map((s) => s.title.toLowerCase()));
+      const additions: ShowEntry[] = rows
+        .filter((r) => !existingTitles.has(r.title.toLowerCase()))
+        .map((row, idx) => ({
+          id: `import-${row.title.toLowerCase().replace(/[^a-z0-9]+/g, '-')}-${Date.now()}-${idx}`,
+          index: prev.shows.length + idx + 1,
+          title: row.title,
+          originalTitle: row.originalTitle,
+          year: row.year,
+          kind: row.kind,
+          studio: 'Imported CSV',
+          episodesWatched: row.episodesWatched,
+          totalEpisodes: row.totalEpisodes,
+          minutesPerEpisode: row.kind === 'K-Drama' || row.kind === 'C-Drama' ? 60 : 24,
+          status: row.status,
+          mood: row.mood,
+          format: idx % 3 === 0 ? 'cluster' : 'poster',
+          artKey: 'custom',
+          quote: `Imported from watchlist — ${row.year}.`,
+          reflection: 'Added via CSV import.',
+          traits: [MOOD_MAP[row.mood].shortLabel, row.kind],
+          streaming: ['Archive Import'],
+          cast: [{ name: 'Archive', role: 'Lead', initials: row.title.slice(0, 2).toUpperCase() }],
+          rating: row.rating,
+          lastUpdated: todayIso,
+          isPinnedByUser: true,
+        }));
 
-      setState((prev) => {
-        const existingTitles = new Set(prev.shows.map((s) => s.title.toLowerCase()));
-        const additions: ShowEntry[] = rows
-          .filter((r) => !existingTitles.has(r.title.toLowerCase()))
-          .map((row, idx) => ({
-            id: `import-${row.title.toLowerCase().replace(/[^a-z0-9]+/g, '-')}-${Date.now()}-${idx}`,
-            index: prev.shows.length + idx + 1,
-            title: row.title,
-            originalTitle: row.originalTitle,
-            year: row.year,
-            kind: row.kind,
-            studio: 'Imported CSV',
-            episodesWatched: row.episodesWatched,
-            totalEpisodes: row.totalEpisodes,
-            minutesPerEpisode: row.kind === 'K-Drama' || row.kind === 'C-Drama' ? 60 : 24,
-            status: row.status,
-            mood: row.mood,
-            format: idx % 3 === 0 ? 'cluster' : 'poster',
-            artKey: 'custom',
-            quote: `Imported from watchlist — ${row.year}.`,
-            reflection: 'Added via MDL / MAL CSV import.',
-            traits: [MOOD_MAP[row.mood].shortLabel, row.kind],
-            streaming: ['Archive Import'],
-            cast: [{ name: 'Archive', role: 'Lead', initials: row.title.slice(0, 2).toUpperCase() }],
-            rating: row.rating,
-            lastUpdated: todayIso,
-            isPinnedByUser: true,
-          }));
+      if (additions.length === 0) {
+        flashToast('All entries already exist in archive');
+        return;
+      }
 
-        return {
-          ...prev,
-          shows: [...prev.shows, ...additions].map((s, idx) => ({ ...s, index: idx + 1 })),
-        };
-      });
+      const nextState: AppState = {
+        ...prev,
+        shows: [...prev.shows, ...additions].map((s, idx) => ({ ...s, index: idx + 1 })),
+      };
+      stateRef.current = nextState;
+      setState(nextState);
 
       markUserEdit();
-      flashToast(`Imported ${rows.length} entries into archive`);
+      flashToast(
+        `Imported ${additions.length} new ${additions.length === 1 ? 'entry' : 'entries'} into archive`
+      );
     },
     [flashToast, markUserEdit]
   );
@@ -1085,8 +1139,8 @@ export default function App() {
                   shows={state.shows}
                   onStepEpisode={handleStepEpisode}
                   onSelectShow={setSelectedShowId}
-                  onOpenCsvImport={() => setIsCsvOpen(true)}
-                  onOpenDataBackup={() => setIsBackupOpen(true)}
+                  onOpenCsvImport={() => openDataBackup('mdl')}
+                  onOpenDataBackup={() => openDataBackup('backup')}
                   recentPulseId={recentPulseId}
                 />
               </motion.div>
@@ -1214,18 +1268,11 @@ export default function App() {
             />
           )}
 
-          {isCsvOpen && (
-            <CsvImportModal
-              key="csv-modal"
-              onClose={() => setIsCsvOpen(false)}
-              onImportRows={handleImportCsvRows}
-            />
-          )}
-
           {isBackupOpen && (
             <DataBackupModal
-              key="data-backup-modal"
+              key={`data-backup-modal-${backupInitialTab}`}
               currentState={state}
+              initialTab={backupInitialTab}
               aniListAuth={aniListAuth}
               onOpenSettings={() => setIsSettingsOpen(true)}
               onDisconnectAniList={handleDisconnectAniList}
@@ -1250,6 +1297,7 @@ export default function App() {
               }}
               onDisconnectAniList={handleDisconnectAniList}
               onExportIcs={handleExportIcs}
+              onOpenDataBackup={() => openDataBackup('backup')}
               onNotify={flashToast}
               onClose={() => setIsSettingsOpen(false)}
             />

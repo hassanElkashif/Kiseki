@@ -116,6 +116,7 @@ export interface AniListAuthState {
   token: string;
   user: AniListViewer | null;
   connectedAt: string;
+  expiresAt?: number;
 }
 
 export interface RadarAiringRecord {

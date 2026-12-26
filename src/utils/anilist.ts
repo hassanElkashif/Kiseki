@@ -128,7 +128,21 @@ export function mapAniListToShowUpdate(show: ShowEntry, media: AniListMedia): Sh
   const scoreOutOfTen =
     typeof media.averageScore === 'number' && media.averageScore > 0
       ? Number((media.averageScore / 10).toFixed(1))
-      : show.rating;
+      : undefined;
+  const hasUserRating =
+    typeof show.rating === 'number' && Number.isFinite(show.rating) && show.rating > 0;
+  const nextRating = hasUserRating ? show.rating : (scoreOutOfTen ?? show.rating);
+
+  const derivedStatus = deriveStatus(clampedWatched, realEpisodes);
+  let nextStatus: WatchStatus = show.status || derivedStatus;
+  if (show.status !== 'paused' && show.status !== 'dropped') {
+    const completedChanged =
+      (realEpisodes > 0 && clampedWatched >= realEpisodes && show.status !== 'completed') ||
+      (show.status === 'completed' && clampedWatched < realEpisodes);
+    if (!show.status || completedChanged) {
+      nextStatus = derivedStatus;
+    }
+  }
 
   return {
     ...show,
@@ -140,9 +154,9 @@ export function mapAniListToShowUpdate(show: ShowEntry, media: AniListMedia): Sh
     accentColor,
     totalEpisodes: realEpisodes,
     episodesWatched: clampedWatched,
-    status: deriveStatus(clampedWatched, realEpisodes),
+    status: nextStatus,
     year: media.seasonYear || show.year,
-    rating: scoreOutOfTen,
+    rating: nextRating,
     studio: studioName,
     genres: media.genres && media.genres.length > 0 ? media.genres.slice(0, 4) : show.genres,
     synopsis: cleanSynopsis || show.synopsis,
@@ -423,13 +437,27 @@ export async function searchAniListMedia(
   return res.items;
 }
 
+export function shouldHydrateAnime(show: ShowEntry, force = false): boolean {
+  if (show.kind !== 'Anime') return false;
+  if (force) return true;
+  const pinnedId = SEED_ANILIST_IDS[show.title.trim().toLowerCase()];
+  const storedMismatch = Boolean(pinnedId && show.anilistId && show.anilistId !== pinnedId);
+  if (storedMismatch) return true;
+  const hasValidArtwork = Boolean(show.imageUrl && show.imageUrl.trim().length > 0);
+  if (show.anilistId && hasValidArtwork) return false;
+  return true;
+}
+
 export async function hydrateSeedAnimeFromAniList(
   shows: ShowEntry[],
   onHydrated: (showId: string, media: AniListMedia) => void,
-  signal?: AbortSignal
+  signal?: AbortSignal,
+  options?: { force?: boolean }
 ): Promise<void> {
   clearStaleAniListCaches();
-  const animeTargets = shows.filter((s) => s.kind === 'Anime');
+  const force = Boolean(options?.force);
+  const animeTargets = shows.filter((s) => shouldHydrateAnime(s, force));
+  if (animeTargets.length === 0) return;
 
   // Apply cached records synchronously first so UI paints instantaneously
   const uncached: ShowEntry[] = [];
@@ -439,9 +467,9 @@ export async function hydrateSeedAnimeFromAniList(
     const cacheValid = cached && (!pinnedId || cached.id === pinnedId);
     const storedMismatch = Boolean(pinnedId && show.anilistId && show.anilistId !== pinnedId);
 
-    if (cacheValid) {
+    if (cacheValid && !force) {
       onHydrated(show.id, cached);
-    } else if (!show.anilistId || storedMismatch) {
+    } else if (!show.anilistId || storedMismatch || force) {
       uncached.push(show);
     }
   }
